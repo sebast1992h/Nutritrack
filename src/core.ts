@@ -1,0 +1,190 @@
+// Domänenlogik: von REST-API und MCP-Server gemeinsam genutzt.
+import { z } from "zod";
+import { db } from "./db.ts";
+
+export type User = {
+  id: number; email: string; tz: string; sex: string | null; height_cm: number | null;
+  birth_year: number | null; activity_factor: number; goal_kg: number | null; goal_date: string | null;
+  protein_per_kg: number; fat_pct: number;
+};
+type Row = Record<string, any>;
+
+export const getUser = (id: number) =>
+  db.prepare("SELECT id,email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct FROM users WHERE id=?")
+    .get(id) as unknown as User | undefined;
+
+// ---------- Zeit ----------
+export const validTz = (tz: string) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } };
+export function nowIn(tz: string) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+export const addDays = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const diffDays = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+const rnd = (n: number | null | undefined, d = 0) => (n == null || !isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+// ---------- Schemas ----------
+export const D = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format YYYY-MM-DD").refine((s) => !isNaN(Date.parse(s)), "ungültiges Datum");
+const T = z.string().regex(/^\d{2}:\d{2}$/, "Format HH:MM");
+const n = (max: number) => z.number().min(0).max(max);
+const src = z.enum(["user_exact", "llm_estimate"]).default("llm_estimate");
+const when = { day: D.optional(), time: T.optional() };
+export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), source: src, note: z.string().max(500).optional() });
+export const Activity = z.object({ ...when, name: z.string().min(1).max(200), minutes: n(1440).optional(), kcal: n(10000), source: src });
+export const Weight = z.object({ ...when, kg: z.number().min(20).max(400) });
+export const SCHEMAS = { meal: Meal, activity: Activity, weight: Weight };
+export const Profile = z.object({
+  tz: z.string().refine(validTz, "unbekannte Zeitzone").optional(),
+  sex: z.enum(["m", "f"]).optional(),
+  height_cm: z.number().min(100).max(250).optional(),
+  birth_year: z.number().int().min(1900).max(2020).optional(),
+  activity_factor: z.number().min(1).max(2).optional(),
+  goal_kg: z.number().min(30).max(300).nullable().optional(),
+  goal_date: D.nullable().optional(),
+  protein_per_kg: z.number().min(0.5).max(4).optional(),
+  fat_pct: z.number().min(10).max(60).optional(),
+});
+
+// ---------- Einträge ----------
+export const TBL = {
+  meal: { t: "meals", f: ["day", "time", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "source", "note"] },
+  activity: { t: "activities", f: ["day", "time", "name", "minutes", "kcal", "source"] },
+  weight: { t: "weights", f: ["day", "time", "kg"] },
+} as const;
+export type Kind = keyof typeof TBL;
+export const isKind = (k: string): k is Kind => Object.hasOwn(TBL, k);
+
+export function addEntry(u: User, kind: Kind, input: unknown, via: string) {
+  const d = SCHEMAS[kind].parse(input) as Row;
+  const now = nowIn(u.tz);
+  d.time ??= !d.day || d.day === now.day ? now.time : "12:00";
+  d.day ??= now.day;
+  const { t, f } = TBL[kind];
+  const cols = f.filter((k) => d[k] !== undefined);
+  const r = db.prepare(`INSERT INTO ${t}(user_id,via,${cols.join(",")}) VALUES(?,?,${cols.map(() => "?").join(",")})`).run(u.id, via, ...cols.map((k) => d[k]));
+  return { kind, id: Number(r.lastInsertRowid), ...Object.fromEntries(cols.map((k) => [k, d[k]])) };
+}
+export function updateEntry(u: User, kind: Kind, id: number, changes: Row) {
+  const { t, f } = TBL[kind];
+  const parsed = SCHEMAS[kind].partial().parse(changes) as Row;
+  const cols = Object.keys(changes).filter((k) => (f as readonly string[]).includes(k) && parsed[k] !== undefined);
+  if (!cols.length) throw new Error("Keine gültigen Felder zum Ändern");
+  const r = db.prepare(`UPDATE ${t} SET ${cols.map((c) => c + "=?").join(",")} WHERE id=? AND user_id=?`).run(...cols.map((c) => parsed[c]), id, u.id);
+  if (!r.changes) throw new Error("Eintrag nicht gefunden");
+  return { kind, id, updated: cols };
+}
+export function deleteEntry(u: User, kind: Kind, id: number) {
+  const r = db.prepare(`DELETE FROM ${TBL[kind].t} WHERE id=? AND user_id=?`).run(id, u.id);
+  if (!r.changes) throw new Error("Eintrag nicht gefunden");
+  return { kind, id, deleted: true };
+}
+export function updateProfile(u: User, input: unknown) {
+  const p = Profile.parse(input) as Row;
+  const cols = Object.keys(p).filter((k) => p[k] !== undefined);
+  if (cols.length) db.prepare(`UPDATE users SET ${cols.map((c) => c + "=?").join(",")} WHERE id=?`).run(...cols.map((c) => p[c]), u.id);
+  return getUser(u.id)!;
+}
+
+// ---------- Berechnungen ----------
+// Grundumsatz nach Mifflin-St Jeor
+export function bmrFor(u: User, kg: number | null, day: string) {
+  if (!kg || !u.height_cm || !u.birth_year || !u.sex) return null;
+  return 10 * kg + 6.25 * u.height_cm - 5 * (Number(day.slice(0, 4)) - u.birth_year) + (u.sex === "m" ? 5 : -161);
+}
+// Gewichtstrend: exponentiell geglättet (Tage ohne Messung halten den Trend, Lücken erhöhen das Gewicht der nächsten Messung)
+function trend(u: User, to: string) {
+  const rows = db.prepare("SELECT day, AVG(kg) kg FROM weights WHERE user_id=? AND day<=? GROUP BY day ORDER BY day").all(u.id, to) as { day: string; kg: number }[];
+  const out = new Map<string, { w: number | null; t: number }>();
+  if (!rows.length) return { out, at: (_d: string) => null as number | null };
+  const raw = new Map(rows.map((r) => [r.day, r.kg]));
+  const start = rows[0].day;
+  let t = rows[0].kg, last = start;
+  for (let d = start, i = 0; d <= to && i < 4000; d = addDays(d, 1), i++) {
+    const w = raw.get(d) ?? null;
+    if (w !== null) { if (d !== start) t += (1 - 0.8 ** Math.max(1, diffDays(last, d))) * (w - t); last = d; }
+    out.set(d, { w, t });
+  }
+  const first = out.get(start)!.t, final = [...out.values()].at(-1)!.t;
+  return { out, at: (d: string) => out.get(d)?.t ?? (d < start ? first : final) };
+}
+// Zielplanung: nötiges Tagesdefizit aus Trendgewicht, Zielgewicht und Zieldatum (7.700 kcal ≈ 1 kg, grobe Näherung)
+function goalPlan(u: User, kg: number | null, day: string, base: number | null) {
+  const empty = { target_kcal: null, protein_g: null, carbs_g: null, fat_g: null, required_deficit_kcal: null, kg_per_week: null, days_left: null, warnings: [] as string[] };
+  if (kg == null || base == null) return empty;
+  const warnings: string[] = [];
+  let daily = 0, daysLeft: number | null = null;
+  if (u.goal_kg != null && u.goal_date) {
+    daysLeft = diffDays(day, u.goal_date);
+    if (daysLeft > 0) daily = ((kg - u.goal_kg) * 7700) / daysLeft;
+    else warnings.push("Das Zieldatum ist erreicht oder vorbei: Kalorienziel = Erhaltung.");
+  }
+  const target = Math.round(base - daily);
+  if (daily > 1000) warnings.push("Das nötige Defizit liegt über 1.000 kcal pro Tag. Das ist sehr aggressiv: Zieldatum später setzen oder Zielgewicht anpassen.");
+  if (target < 1200) warnings.push("Das Kalorienziel liegt unter 1.200 kcal. Bitte Ziel überdenken und ggf. ärztlich beraten lassen.");
+  const protein = u.protein_per_kg * kg, fat = ((u.fat_pct / 100) * target) / 9;
+  return { target_kcal: target, protein_g: Math.round(protein), fat_g: Math.round(fat), carbs_g: Math.max(0, Math.round((target - protein * 4 - fat * 9) / 4)),
+    required_deficit_kcal: Math.round(daily), kg_per_week: rnd((daily * 7) / 7700, 2), days_left: daysLeft, warnings };
+}
+
+const strip = (kind: Kind, x: Row) => { const { user_id, ...rest } = x; return { kind, ...rest }; };
+export function daySummary(u: User, day?: string) {
+  const now = nowIn(u.tz);
+  day ??= now.day;
+  const q = (t: string) => db.prepare(`SELECT * FROM ${t} WHERE user_id=? AND day=? ORDER BY time,id`).all(u.id, day) as Row[];
+  const meals = q("meals"), acts = q("activities"), wts = q("weights");
+  const sum = (a: Row[], k: string) => a.reduce((s, x) => s + (x[k] ?? 0), 0);
+  const eaten = { kcal: rnd(sum(meals, "kcal"))!, protein: rnd(sum(meals, "protein"), 1)!, carbs: rnd(sum(meals, "carbs"), 1)!, fat: rnd(sum(meals, "fat"), 1)! };
+  const burned = rnd(sum(acts, "kcal"))!;
+  const kg = trend(u, day).at(day);
+  const bmr = bmrFor(u, kg, day);
+  const base = bmr == null ? null : bmr * u.activity_factor;
+  const plan = goalPlan(u, kg, day, base);
+  const budget = plan.target_kcal == null ? null : plan.target_kcal + burned;
+  return {
+    day, today: now, weight_kg: wts.length ? wts.at(-1)!.kg : null, trend_kg: rnd(kg, 1),
+    eaten, burned_kcal: burned, bmr: rnd(bmr), tdee: base == null ? null : Math.round(base + burned),
+    deficit_kcal: base == null || !meals.length ? null : Math.round(base + burned - eaten.kcal), // nur an Tagen mit Mahlzeiten
+    budget_kcal: budget, remaining_kcal: budget == null ? null : budget - eaten.kcal, plan,
+    meals: meals.map((x) => strip("meal", x)), activities: acts.map((x) => strip("activity", x)), weights: wts.map((x) => strip("weight", x)),
+  };
+}
+export function brief(u: User, day: string) {
+  const { meals, activities, weights, today, ...b } = daySummary(u, day);
+  return b;
+}
+
+// Tagesreihe für das Diagramm. Defizit = Verbrauch (Grundumsatz × Alltagsfaktor + Training) − Aufnahme.
+export function series(u: User, from: string, to: string) {
+  if (diffDays(from, to) > 800) from = addDays(to, -800);
+  const tr = trend(u, to);
+  const agg = (sql: string) => new Map((db.prepare(sql).all(u.id, from, to) as Row[]).map((r) => [r.day, r]));
+  const meals = agg("SELECT day, SUM(kcal) kcal, SUM(protein) protein, SUM(carbs) carbs, SUM(fat) fat FROM meals WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day");
+  const acts = agg("SELECT day, SUM(kcal) kcal FROM activities WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day");
+  const rows = []; let cum = 0;
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const m = meals.get(d), burned = acts.get(d)?.kcal ?? 0, o = tr.out.get(d);
+    const b = bmrFor(u, tr.at(d), d), tdee = b == null ? null : b * u.activity_factor + burned;
+    const deficit = m && tdee != null ? tdee - m.kcal : null;
+    if (deficit != null) cum += deficit;
+    rows.push({ day: d, weight: rnd(o?.w, 1), trend: rnd(o?.t, 2), kcal: rnd(m?.kcal), protein: rnd(m?.protein, 1), carbs: rnd(m?.carbs, 1), fat: rnd(m?.fat, 1),
+      burned: burned ? rnd(burned) : null, tdee: rnd(tdee), deficit: rnd(deficit), cum_deficit: Math.round(cum) });
+  }
+  return rows;
+}
+
+export function progress(u: User, days = 30) {
+  const today = nowIn(u.tz).day;
+  const rows = series(u, addDays(today, -(days - 1)), today);
+  const tracked = rows.slice(-7).filter((r) => r.deficit != null);
+  const avg7 = tracked.length ? tracked.reduce((s, r) => s + r.deficit!, 0) / tracked.length : null;
+  const tr = rows.filter((r) => r.trend != null), first = tr[0], last = tr.at(-1);
+  const missing = (["sex", "height_cm", "birth_year"] as const).filter((k) => u[k] == null);
+  return {
+    today, window_days: days, trend_kg: rnd(last?.trend, 1), trend_change_kg: first && last ? rnd(last.trend! - first.trend!, 2) : null,
+    avg_deficit_7d: rnd(avg7), tracked_days_7d: tracked.length, implied_kg_per_week: avg7 == null ? null : rnd((avg7 * 7) / 7700, 2),
+    goal: { goal_kg: u.goal_kg, goal_date: u.goal_date, ...daySummary(u, today).plan },
+    profile: { tz: u.tz, sex: u.sex, height_cm: u.height_cm, birth_year: u.birth_year, activity_factor: u.activity_factor, protein_per_kg: u.protein_per_kg, fat_pct: u.fat_pct },
+    missing_profile_fields: missing, has_weight: !!last,
+  };
+}

@@ -1,0 +1,46 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}   # https://… aktiviert Secure-Cookies
+      REGISTRATION: ${REGISTRATION:-closed}              # closed | invite | open
+      INVITE_CODE: ${INVITE_CODE:-}                      # nur für REGISTRATION=invite
+      TRUST_PROXY: ${TRUST_PROXY:-0}                     # 1, wenn Caddy/Tunnel davor sitzt
+      SESSION_DAYS: ${SESSION_DAYS:-30}
+      SESSION_IDLE_DAYS: ${SESSION_IDLE_DAYS:-14}
+    volumes:
+      - bilanz-data:/data                                # Datenbank und Backups
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"                   # nur lokal; öffentlich geht es über Caddy oder Tunnel
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    pids_limit: 200
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Optional: HTTPS mit automatischem Zertifikat. Start mit: docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [app]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  bilanz-data:
+  caddy-data:

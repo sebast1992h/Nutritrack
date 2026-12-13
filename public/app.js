@@ -1,0 +1,298 @@
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const shortDay = (d) => d.slice(8) + "." + d.slice(5, 7) + ".";
+
+let user = null, tab = "today", day = null, cur = null, chartRows = [];
+let range = Number(localStorage.getItem("range")) || 30;
+const SERIES = [
+  { k: "trend", l: "Gewichtstrend", u: "kg", d: 1, col: "--s1" },
+  { k: "weight", l: "Gewicht", u: "kg", d: 1, col: "--s2", dots: 1 },
+  { k: "deficit", l: "Defizit", u: "kcal", d: 0, col: "--s3" },
+  { k: "cum_deficit", l: "Defizit kumuliert", u: "kcal", d: 0, col: "--s4" },
+  { k: "kcal", l: "Kalorien", u: "kcal", d: 0, col: "--s5" },
+  { k: "tdee", l: "Verbrauch", u: "kcal", d: 0, col: "--s6" },
+  { k: "burned", l: "Training", u: "kcal", d: 0, col: "--s10" },
+  { k: "protein", l: "Protein", u: "g", d: 0, col: "--p" },
+  { k: "carbs", l: "Kohlenhydrate", u: "g", d: 0, col: "--c" },
+  { k: "fat", l: "Fett", u: "g", d: 0, col: "--f" },
+];
+let sel = new Set(JSON.parse(localStorage.getItem("sel") || '["trend","weight","deficit"]'));
+
+async function api(path, method = "GET", body) {
+  const r = await fetch("/api" + path, { method, headers: method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }, body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body ?? {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
+  return j;
+}
+
+// ---------- Anmeldung ----------
+async function authView() {
+  let cfg = { registration: "closed", setup: false };
+  try { cfg = await api("/config"); } catch {}
+  let reg = cfg.setup, em = "";                       // ohne Konto direkt die Einrichtung zeigen
+  const draw = (msg = "") => {
+    const needCode = reg && cfg.registration === "code";
+    $("#app").innerHTML = `<form class="auth" id="af"><h1>Bilanz</h1><p class="muted">${cfg.setup ? "Erstes Konto einrichten" : reg ? "Konto anlegen" : "Anmelden"}</p>
+      <label for="em">E-Mail</label><input id="em" type="email" autocomplete="username" required value="${esc(em)}">
+      <label for="pw">Passwort${reg ? " (mindestens 10 Zeichen)" : ""}</label><input id="pw" type="password" autocomplete="${reg ? "new-password" : "current-password"}" required minlength="${reg ? 10 : 1}">
+      ${needCode ? `<label for="iv">${cfg.setup ? "Einrichtungscode (steht im Server-Log)" : "Einladungscode"}</label><input id="iv" autocomplete="off" required>` : ""}
+      <div class="err" role="alert">${esc(msg)}</div>
+      <button class="btn" style="width:100%">${reg ? "Konto anlegen" : "Anmelden"}</button>
+      ${cfg.registration !== "closed" && !cfg.setup ? `<p><button type="button" class="btn alt" style="width:100%" id="sw">${reg ? "Ich habe schon ein Konto" : "Neues Konto anlegen"}</button></p>` : ""}</form>`;
+    $("#sw")?.addEventListener("click", () => { em = $("#em").value; reg = !reg; draw(); });
+    $("#af").onsubmit = async (e) => {
+      e.preventDefault(); em = $("#em").value;
+      try {
+        await api(reg ? "/register" : "/login", "POST", { email: em, password: $("#pw").value, invite: $("#iv")?.value || undefined, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        user = (await api("/me")).user; tab = "today"; shell();
+      } catch (er) { draw(er.message); }
+    };
+  };
+  draw();
+}
+
+// ---------- Gerüst ----------
+const TABS = [["today", "Heute"], ["chart", "Verlauf"], ["goal", "Ziel"], ["connect", "Verbinden"]];
+function shell() {
+  $("#app").innerHTML = `<main id="view"></main><nav aria-label="Hauptnavigation">${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>`;
+  $("nav").onclick = (e) => { const t = e.target.closest("[data-tab]")?.dataset.tab; if (t) show(t); };
+  show(tab);
+}
+async function show(t, arg) {
+  tab = t;
+  document.querySelectorAll("nav button").forEach((b) => (b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  try { await views[t](arg); }
+  catch (e) { if (e.status === 401) { user = null; authView(); } else $("#view").innerHTML = `<div class="hint" role="alert">${esc(e.message)}${navigator.onLine ? "" : " (offline)"}</div>`; }
+}
+const shiftDay = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+// ---------- Heute ----------
+async function viewToday() {
+  const d = (cur = await api("/day" + (day ? `?date=${day}` : "")));
+  day = d.day;
+  const isToday = d.day === d.today.day, e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
+  const mk = e.protein * 4 + e.carbs * 4 + e.fat * 9, scale = Math.max(bud ?? 0, e.kcal, 1);
+  const seg = (c, v) => `<i class="${c}" style="width:${((v / mk) * e.kcal / scale) * 100}%"></i>`;
+  const bar = !e.kcal ? "" : mk ? seg("p", e.protein * 4) + seg("c", e.carbs * 4) + seg("f", e.fat * 9) : `<i class="n" style="width:${(e.kcal / scale) * 100}%"></i>`;
+  const hero = bud == null
+    ? `<div class="big">${fmt(e.kcal)}<span class="lbl">kcal gegessen</span></div>`
+    : `<div class="big ${rem < 0 ? "over" : ""}">${fmt(Math.abs(rem))}<span class="lbl">kcal ${rem < 0 ? "drüber" : "übrig"}</span></div>`;
+  const items = [...d.meals, ...d.activities, ...d.weights].sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id);
+  const row = (i) => {
+    const tag = i.source === "llm_estimate" ? '<span class="tag">Schätzung</span>' : "";
+    const [name, sub, val] = i.kind === "meal"
+      ? [i.name, `Protein ${fmt(i.protein)} g, Kohlenhydrate ${fmt(i.carbs)} g, Fett ${fmt(i.fat)} g`, `${fmt(i.kcal)} kcal`]
+      : i.kind === "activity" ? [i.name, "Training" + (i.minutes ? `, ${fmt(i.minutes)} min` : ""), `${fmt(i.kcal)} kcal`]
+      : ["Gewicht", "", `${fmt(i.kg, 1)} kg`];
+    return `<li><span class="muted small">${esc(i.time)}</span><div><button class="name" data-edit="${i.kind}:${i.id}">${esc(name)}</button>${tag}<div class="muted small">${esc(sub)}</div></div><span class="val">${val}</span><button class="x" data-del="${i.kind}:${i.id}" aria-label="${esc(name)} löschen">×</button></li>`;
+  };
+  const M = [["Protein", "protein", "--p", "protein_g"], ["Kohlenhydrate", "carbs", "--c", "carbs_g"], ["Fett", "fat", "--f", "fat_g"]];
+  $("#view").innerHTML = `
+    <div class="daynav"><button data-shift="-1" aria-label="Vortag">‹</button>
+      <input type="date" id="dp" value="${d.day}" max="${d.today.day}" aria-label="Datum" style="width:auto;text-align:center;font-weight:600">
+      <button data-shift="1" aria-label="Folgetag" ${isToday ? "disabled" : ""}>›</button></div>
+    <section class="card hero" aria-label="Tagesbilanz">${hero}<div class="bar" role="img" aria-label="Gegessene Kalorien nach Makronährstoffen">${bar}</div>
+      <div class="muted small">Segmente: Protein, Kohlenhydrate, Fett</div>
+      <div class="facts"><div><b>${fmt(e.kcal)}</b><span class="muted small">gegessen</span></div><div><b>${fmt(bud)}</b><span class="muted small">Budget inkl. Training</span></div>
+      <div><b>${fmt(d.burned_kcal)}</b><span class="muted small">Training</span></div>
+      <div><b class="${def > 0 ? "good" : def < 0 ? "warnc" : ""}">${def == null ? "–" : fmt(Math.abs(def))}</b><span class="muted small">${def != null && def < 0 ? "Überschuss" : "Defizit"}</span></div>
+      <div><b>${d.trend_kg == null ? "–" : fmt(d.trend_kg, 1) + " kg"}</b><span class="muted small">Gewichtstrend</span></div></div>
+      ${isToday && def != null ? '<p class="muted small">Der Tag läuft noch: Das Defizit sinkt mit jeder weiteren Mahlzeit.</p>' : ""}</section>
+    ${p.target_kcal == null ? '<div class="hint">Für Kalorienziel und Defizit braucht Bilanz Größe, Geburtsjahr, Geschlecht und ein Gewicht. Ergänze sie im Tab „Ziel“ oder sag es Claude.</div>' : ""}
+    ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}
+    <h2>Makronährstoffe</h2><div class="card">${M.map(([l, k, c, t]) => `<div class="macro"><span>${l}</span><div class="track"><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></div><span class="small">${fmt(e[k])}${p[t] ? " / " + fmt(p[t]) : ""} g</span></div>`).join("")}</div>
+    <h2>Einträge</h2><div class="card">${items.length ? `<ul class="entries">${items.map(row).join("")}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
+    <button class="fab" data-add aria-label="Eintrag hinzufügen">+</button>`;
+  const v = $("#view"), map = new Map(items.map((i) => [i.kind + ":" + i.id, i]));
+  $("#dp").onchange = (ev) => { if (ev.target.value) { day = ev.target.value; show("today"); } };
+  v.onclick = async (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    if (b.dataset.shift) { day = shiftDay(day, Number(b.dataset.shift)); show("today"); }
+    else if (b.hasAttribute("data-add")) openForm("meal");
+    else if (b.dataset.edit) openForm(b.dataset.edit.split(":")[0], map.get(b.dataset.edit));
+    else if (b.dataset.del && confirm("Eintrag löschen?")) { const [k, id] = b.dataset.del.split(":"); await api(`/entries/${k}/${id}`, "DELETE").catch((er) => alert(er.message)); show("today"); }
+  };
+}
+
+const FIELDS = {
+  meal: [["name", "Bezeichnung", "text"], ["kcal", "Kalorien (kcal)", "number"], ["protein", "Protein (g)", "number"], ["carbs", "Kohlenhydrate (g)", "number"], ["fat", "Fett (g)", "number"]],
+  activity: [["name", "Aktivität", "text"], ["minutes", "Dauer (min)", "number"], ["kcal", "Verbrannte kcal", "number"]],
+  weight: [["kg", "Gewicht (kg)", "number"]],
+};
+const KINDS = { meal: "Mahlzeit", activity: "Aktivität", weight: "Gewicht" };
+function openForm(kind, entry) {
+  const dlg = $("#dlg");
+  const draw = (k) => {
+    kind = k;
+    dlg.innerHTML = `<form id="ef"><h3>${entry ? "Eintrag ändern" : "Eintrag hinzufügen"}</h3>
+      ${entry ? "" : `<label for="k">Art</label><select id="k">${Object.entries(KINDS).map(([v, l]) => `<option value="${v}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}
+      ${FIELDS[k].map(([n, l, t]) => `<label for="f_${n}">${l}</label><input id="f_${n}" type="${t}" ${t === "number" ? 'step="any" min="0" inputmode="decimal"' : ""} ${["name", "kcal", "kg"].includes(n) ? "required" : ""} value="${esc(entry?.[n] ?? "")}">`).join("")}
+      <div class="row2"><div><label for="f_day">Datum</label><input id="f_day" type="date" value="${entry?.day ?? day}"></div>
+      <div><label for="f_time">Uhrzeit</label><input id="f_time" type="time" value="${entry?.time ?? (day === cur.today.day ? cur.today.time : "12:00")}"></div></div>
+      <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern</button></div></form>`;
+    $("#k", dlg)?.addEventListener("change", (e) => draw(e.target.value));
+    $("#cx", dlg).onclick = () => dlg.close();
+    $("#ef", dlg).onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { day: $("#f_day").value, time: $("#f_time").value };
+      for (const [n, , t] of FIELDS[kind]) { const v = $("#f_" + n).value; if (v !== "") body[n] = t === "number" ? Number(v) : v; }
+      if (kind !== "weight") body.source = "user_exact";
+      try { await (entry ? api(`/entries/${kind}/${entry.id}`, "PUT", body) : api(`/entries/${kind}`, "POST", body)); dlg.close(); day = body.day; show("today"); }
+      catch (er) { $(".err", dlg).textContent = er.message; }
+    };
+  };
+  draw(kind); dlg.showModal();
+}
+
+// ---------- Verlauf ----------
+async function viewChart() {
+  $("#view").innerHTML = `<h2 style="margin-top:4px">Verlauf</h2>
+    <div class="ranges">${[7, 30, 90, 365].map((r) => `<button class="chip" data-range="${r}" aria-pressed="${r === range}" style="justify-content:center">${r === 365 ? "1 Jahr" : r + " Tage"}</button>`).join("")}</div>
+    <div class="chips">${SERIES.map((s) => `<button class="chip" data-k="${s.k}" aria-pressed="${sel.has(s.k)}" style="--col:var(${s.col})"><i></i>${s.l}</button>`).join("")}</div>
+    <div class="card"><div class="chart" id="chart"></div><div id="legend" class="small" style="margin-top:8px"></div></div>
+    <p class="muted small">Jede Kurve hat ihre eigene Skala. Die Werte erscheinen beim Berühren des Diagramms. Defizit gibt es nur für Tage mit erfassten Mahlzeiten.</p>`;
+  $("#view").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.range) { range = Number(b.dataset.range); localStorage.setItem("range", range); show("chart"); }
+    if (b.dataset.k) { sel.has(b.dataset.k) ? sel.delete(b.dataset.k) : sel.add(b.dataset.k); localStorage.setItem("sel", JSON.stringify([...sel])); b.setAttribute("aria-pressed", sel.has(b.dataset.k)); drawChart(); }
+  };
+  chartRows = (await api(`/series?days=${range}`)).rows;
+  drawChart();
+}
+function drawChart() {
+  const box = $("#chart"), legend = $("#legend"), rows = chartRows, n = rows.length;
+  const W = Math.max(300, box.clientWidth || 700), H = 260, L = 6, R = 6, T = 10, B = 22;
+  const x = (i) => (n === 1 ? W / 2 : L + (i * (W - L - R)) / (n - 1));
+  const active = SERIES.filter((s) => sel.has(s.k) && rows.some((r) => r[s.k] != null));
+  if (!active.length) { box.innerHTML = '<p class="muted" style="margin:0">Keine Daten für die gewählten Kurven in diesem Zeitraum.</p>'; legend.innerHTML = ""; return; }
+  let svg = [1, 2, 3].map((g) => `<line x1="${L}" x2="${W - R}" y1="${T + ((H - T - B) * g) / 4}" y2="${T + ((H - T - B) * g) / 4}" style="stroke:var(--line)"/>`).join("");
+  let leg = "";
+  for (const s of active) {
+    const vals = rows.map((r) => r[s.k]), fin = vals.filter((v) => v != null);
+    let lo = Math.min(...fin), hi = Math.max(...fin); const real = [lo, hi];
+    if (lo === hi) { lo -= 1; hi += 1; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const y = (v) => (T + (H - T - B) * (1 - (v - lo) / (hi - lo))).toFixed(1);
+    let path = "", pen = false, dots = "";
+    vals.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      path += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v)}`; pen = true;
+      if (s.dots || (vals[i - 1] == null && vals[i + 1] == null)) dots += `<circle cx="${x(i).toFixed(1)}" cy="${y(v)}" r="${s.dots ? 3.5 : 3}" style="fill:var(${s.col})"/>`;
+    });
+    svg += (s.dots ? "" : `<path d="${path}" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" style="stroke:var(${s.col})"/>`) + dots;
+    leg += `<div><span style="color:var(${s.col})">●</span> ${s.l}: ${fmt(real[0], s.d)} bis ${fmt(real[1], s.d)} ${s.u}</div>`;
+  }
+  const lab = (i, a) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${a}" font-size="12" style="fill:var(--muted)">${shortDay(rows[i].day)}</text>`;
+  svg += lab(0, n > 1 ? "start" : "middle") + (n > 2 ? lab(Math.floor((n - 1) / 2), "middle") : "") + (n > 1 ? lab(n - 1, "end") : "");
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Verlauf der gewählten Kurven">${svg}<line id="vl" y1="${T}" y2="${H - B}" visibility="hidden" style="stroke:var(--muted)"/></svg><div class="tip" hidden></div>`;
+  legend.innerHTML = leg;
+  const svgEl = $("svg", box), tip = $(".tip", box), vl = $("#vl", box);
+  const move = (ev) => {
+    const rc = svgEl.getBoundingClientRect(), fx = ((ev.clientX - rc.left) / rc.width) * W;
+    const i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(((fx - L) * (n - 1)) / (W - L - R))));
+    vl.setAttribute("x1", x(i)); vl.setAttribute("x2", x(i)); vl.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    tip.innerHTML = `<b>${new Date(rows[i].day + "T00:00:00").toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" })}</b>${active.map((s) => `<div><span style="color:var(${s.col})">●</span> ${s.l}: ${fmt(rows[i][s.k], s.d)} ${s.u}</div>`).join("")}`;
+    const px = (x(i) / W) * rc.width, w = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(rc.width - w, px - w / 2)) + "px";
+  };
+  svgEl.onpointermove = move; svgEl.onpointerdown = move;
+  svgEl.onpointerleave = () => { tip.hidden = true; vl.setAttribute("visibility", "hidden"); };
+}
+
+// ---------- Ziel ----------
+async function viewGoal(saved) {
+  const [{ user: u }, d] = await Promise.all([api("/me"), api("/day")]);
+  user = u; const p = d.plan;
+  const factors = [[1.2, "Sitzend, wenig Bewegung im Alltag (1,2)"], [1.3, "Leicht aktiv im Alltag (1,3)"], [1.4, "Viel auf den Beinen (1,4)"], [1.5, "Körperlich arbeitend (1,5)"]];
+  if (!factors.some(([v]) => v === u.activity_factor)) factors.push([u.activity_factor, `Eigener Wert (${fmt(u.activity_factor, 2)})`]);
+  const inp = (id, label, type, val, extra = "") => `<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val ?? "")}" ${extra}>`;
+  $("#view").innerHTML = `<h2 style="margin-top:4px">Ziel und Profil</h2>
+    <form class="card" id="gf">
+      <label for="sex">Geschlecht (für den Grundumsatz)</label><select id="sex"><option value="">Bitte wählen</option><option value="m" ${u.sex === "m" ? "selected" : ""}>Männlich</option><option value="f" ${u.sex === "f" ? "selected" : ""}>Weiblich</option></select>
+      <div class="row2">${inp("h", "Größe (cm)", "number", u.height_cm, 'step="any" min="100" max="250"')}${inp("by", "Geburtsjahr", "number", u.birth_year, 'min="1900" max="2020"')}</div>
+      <label for="af">Alltagsaktivität ohne Training</label><select id="af">${factors.map(([v, l]) => `<option value="${v}" ${v === u.activity_factor ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <div class="row2">${inp("gk", "Zielgewicht (kg)", "number", u.goal_kg, 'step="any" min="30"')}${inp("gd", "Zieldatum", "date", u.goal_date)}</div>
+      <div class="row2">${inp("pp", "Protein (g pro kg)", "number", u.protein_per_kg, 'step="any" min="0.5" max="4"')}${inp("fp", "Fett (% der Kalorien)", "number", u.fat_pct, 'min="10" max="60"')}</div>
+      ${inp("tz", "Zeitzone", "text", u.tz)}
+      <div class="err" role="alert">${saved ? '<span class="good">Gespeichert.</span>' : ""}</div><button class="btn">Speichern</button></form>
+    <h2>Dein Plan</h2><div class="card">${p.target_kcal == null ? '<p class="muted" style="margin:0">Sobald Profil und ein Gewicht vorhanden sind, erscheint hier der Plan.</p>' : `
+      <p style="margin-top:0"><b>${fmt(p.target_kcal)} kcal</b> pro Tag, zuzüglich Training.</p>
+      <p>${u.goal_kg == null || !u.goal_date ? "Ohne Zielgewicht und Zieldatum entspricht das dem Erhaltungsbedarf." : p.days_left > 0 ? `Nötiges Defizit: <b>${fmt(p.required_deficit_kcal)} kcal</b> pro Tag, etwa ${fmt(p.kg_per_week, 2)} kg pro Woche, noch ${fmt(p.days_left)} Tage.` : "Das Zieldatum ist erreicht oder vorbei."}</p>
+      <p>Protein ${fmt(p.protein_g)} g, Kohlenhydrate ${fmt(p.carbs_g)} g, Fett ${fmt(p.fat_g)} g pro Tag.</p>
+      ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}`}
+      <p class="muted small" style="margin-bottom:0">Rechenbasis: Grundumsatz nach Mifflin-St Jeor × Alltagsfaktor, 7.700 kcal entsprechen etwa 1 kg Körpergewicht (grobe Näherung). Das ist keine medizinische Beratung.</p></div>`;
+  $("#gf").onsubmit = async (e) => {
+    e.preventDefault();
+    const num = (id) => ($("#" + id).value === "" ? undefined : Number($("#" + id).value));
+    try {
+      await api("/profile", "PUT", { sex: $("#sex").value || undefined, height_cm: num("h"), birth_year: num("by"), activity_factor: num("af"), goal_kg: num("gk") ?? null, goal_date: $("#gd").value || null, protein_per_kg: num("pp"), fat_pct: num("fp"), tz: $("#tz").value || undefined });
+      show("goal", true);
+    } catch (er) { $(".err").textContent = er.message; }
+  };
+}
+
+// ---------- Verbinden und Konto ----------
+const device = (ua = "") => {
+  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "Gerät";
+  const br = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  return `${br} auf ${os}`;
+};
+const dt = (ms) => new Date(ms).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+function expiry(t) {
+  if (!t.expires_at) return '<span class="muted">läuft nie ab (älterer Token)</span>';
+  const left = t.expires_at - Date.now();
+  if (left < 0) return '<span style="color:var(--bad)">abgelaufen</span>';
+  const days = Math.ceil(left / 864e5);
+  return left < 14 * 864e5 ? `<span class="warnc">läuft in ${days} Tagen ab</span>` : `<span class="muted">läuft am ${new Date(t.expires_at).toLocaleDateString("de-DE")} ab</span>`;
+}
+async function viewConnect(newToken) {
+  const [{ tokens }, { sessions }] = await Promise.all([api("/tokens"), api("/sessions")]);
+  const soon = tokens.some((t) => t.expires_at && t.expires_at - Date.now() < 14 * 864e5);
+  $("#view").innerHTML = `<h2 style="margin-top:4px">Claude verbinden</h2>
+    <div class="card"><ol class="steps"><li>Unten einen Token erstellen. Er wird nur einmal angezeigt.</li>
+      <li>In Claude öffnen: Customize, Connectors, Add custom connector.</li>
+      <li>Server-URL eintragen: <b>${esc(location.origin)}/mcp</b></li>
+      <li>Im Bereich Request headers eintragen: <code>Authorization: Bearer &lt;dein Token&gt;</code>. Keine OAuth-Anmeldung wählen.</li>
+      <li>Im Chat schreiben, zum Beispiel: „Mittags zwei Spiegeleier und eine Scheibe Vollkornbrot, danach 45 Minuten Radfahren.“</li></ol>
+      <p class="muted small" style="margin-bottom:0">Claude verbindet sich aus der Anthropic-Cloud. Die URL muss deshalb per HTTPS aus dem Internet erreichbar sein.</p></div>
+    ${newToken ? `<div class="card" style="margin-top:12px"><b>Neuer Token</b><div class="token" id="nt">${esc(newToken)}</div><button class="btn alt" id="cp" style="margin-top:0">Kopieren</button><p class="muted small">Jetzt kopieren. Später ist er nicht mehr sichtbar. Läuft er ab, erstellst du einen neuen und trägst ihn im Connector ein.</p></div>` : ""}
+    <h2>Tokens</h2>${soon ? '<div class="hint">Ein Token läuft bald ab. Erstelle rechtzeitig einen neuen, sonst verliert Claude den Zugriff.</div>' : ""}
+    <div class="card">${tokens.length ? `<ul class="entries">${tokens.map((t) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(t.name)}</b><div class="small">${expiry(t)}</div><div class="muted small">${t.last_used ? "zuletzt genutzt " + dt(Date.parse(t.last_used)) : "noch nicht genutzt"}</div></div><button class="x" data-rm="${t.id}" aria-label="Token ${esc(t.name)} widerrufen">×</button></li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Noch kein Token.</p>'}
+      <form id="tf" style="display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:12px"><input id="tn" placeholder="Name, z. B. Claude" required maxlength="60" aria-label="Name des Tokens">
+        <select id="td" aria-label="Gültigkeit" style="width:auto"><option value="30">30 Tage</option><option value="90" selected>90 Tage</option><option value="365">1 Jahr</option></select>
+        <button class="btn" style="margin:0;grid-column:1/-1">Token erstellen</button></form></div>
+    <h2>Passwort ändern</h2>
+    <form class="card" id="pf"><label for="pc" style="margin-top:0">Aktuelles Passwort</label><input id="pc" type="password" autocomplete="current-password" required>
+      <label for="pn">Neues Passwort (mindestens 10 Zeichen)</label><input id="pn" type="password" autocomplete="new-password" minlength="10" required>
+      <label for="pn2">Neues Passwort wiederholen</label><input id="pn2" type="password" autocomplete="new-password" minlength="10" required>
+      <div class="err" id="pe" role="alert"></div><button class="btn" style="margin-top:4px">Passwort ändern</button>
+      <p class="muted small" style="margin-bottom:0">Alle anderen Geräte werden dabei abgemeldet.</p></form>
+    <h2>Angemeldete Geräte</h2>
+    <div class="card"><ul class="entries">${sessions.map((x) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(device(x.ua))}</b>${x.current ? '<span class="tag">dieses Gerät</span>' : ""}<div class="muted small">zuletzt aktiv ${dt(x.last_seen)}</div></div>${x.current ? "<span></span>" : `<button class="x" data-ses="${x.id}" aria-label="Gerät abmelden">×</button>`}</li>`).join("")}</ul>
+      ${sessions.length > 1 ? '<button class="btn alt" id="others" style="margin-top:8px">Alle anderen abmelden</button>' : ""}</div>
+    <h2>Konto</h2><div class="card"><p style="margin-top:0">${esc(user.email)}</p><button class="btn alt" id="lo" style="margin:0">Abmelden</button></div>`;
+  $("#tf").onsubmit = async (e) => { e.preventDefault(); const r = await api("/tokens", "POST", { name: $("#tn").value, days: Number($("#td").value) }); show("connect", r.token); };
+  $("#pf").onsubmit = async (e) => {
+    e.preventDefault(); const err = $("#pe");
+    if ($("#pn").value !== $("#pn2").value) { err.textContent = "Die neuen Passwörter stimmen nicht überein."; return; }
+    try { await api("/password", "POST", { current: $("#pc").value, next: $("#pn").value }); show("connect"); }
+    catch (er) { err.textContent = er.message; }
+  };
+  $("#cp")?.addEventListener("click", () => navigator.clipboard.writeText(newToken).then(() => ($("#cp").textContent = "Kopiert")));
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.rm && confirm("Token widerrufen? Verbundene Clients verlieren den Zugriff.")) { await api("/tokens/" + b.dataset.rm, "DELETE"); show("connect"); }
+    else if (b.dataset.ses) { await api("/sessions/" + b.dataset.ses, "DELETE"); show("connect"); }
+    else if (b.id === "others" && confirm("Alle anderen Geräte abmelden?")) { await api("/sessions", "DELETE"); show("connect"); }
+  };
+  $("#lo").onclick = async () => { await api("/logout", "POST").catch(() => {}); (await caches.keys()).forEach((k) => caches.delete(k)); user = null; day = null; authView(); };
+}
+
+addEventListener("resize", () => { if (tab === "chart" && $("#chart")) drawChart(); });
+const views = { today: viewToday, chart: viewChart, goal: viewGoal, connect: viewConnect };
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+try { user = (await api("/me")).user; } catch {}
+user ? shell() : authView();

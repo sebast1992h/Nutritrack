@@ -1,0 +1,17 @@
+{
+  "name": "bilanz",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Selbst gehostete PWA für Ernährung, Aktivität und Gewicht mit MCP-Anbindung",
+  "scripts": {
+    "start": "node src/index.ts",
+    "admin": "node src/admin.ts",
+    "dev": "node --watch src/index.ts"
+  },
+  "engines": { "node": ">=22.18" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}
