@@ -161,14 +161,15 @@ export function series(u: User, from: string, to: string) {
   const agg = (sql: string) => new Map((db.prepare(sql).all(u.id, from, to) as Row[]).map((r) => [r.day, r]));
   const meals = agg("SELECT day, SUM(kcal) kcal, SUM(protein) protein, SUM(carbs) carbs, SUM(fat) fat FROM meals WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day");
   const acts = agg("SELECT day, SUM(kcal) kcal FROM activities WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day");
-  const rows = []; let cum = 0;
+  const rows = []; let cum = 0; const today = nowIn(u.tz).day;
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const m = meals.get(d), burned = acts.get(d)?.kcal ?? 0, o = tr.out.get(d);
-    const b = bmrFor(u, tr.at(d), d), tdee = b == null ? null : b * u.activity_factor + burned;
-    const deficit = m && tdee != null ? tdee - m.kcal : null;
+    const kg = tr.at(d), b = bmrFor(u, kg, d), base = b == null ? null : b * u.activity_factor, tdee = base == null ? null : base + burned;
+    const target = goalPlan(u, kg, d, base).target_kcal, budget = target == null ? null : target + burned;
+    const deficit = m && tdee != null && d !== today ? tdee - m.kcal : null; // der laufende Tag zählt nicht, sein Defizit wäre unvollständig
     if (deficit != null) cum += deficit;
     rows.push({ day: d, weight: rnd(o?.w, 1), trend: rnd(o?.t, 2), kcal: rnd(m?.kcal), protein: rnd(m?.protein, 1), carbs: rnd(m?.carbs, 1), fat: rnd(m?.fat, 1),
-      burned: burned ? rnd(burned) : null, tdee: rnd(tdee), deficit: rnd(deficit), cum_deficit: Math.round(cum) });
+      burned: burned ? rnd(burned) : null, tdee: rnd(tdee), budget: rnd(budget), deficit: rnd(deficit), cum_deficit: Math.round(cum) });
   }
   return rows;
 }

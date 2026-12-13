@@ -1,6 +1,6 @@
 {
   "name": "bilanz",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Selbst gehostete PWA für Ernährung, Aktivität und Gewicht mit MCP-Anbindung",

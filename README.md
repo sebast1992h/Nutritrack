@@ -1,6 +1,6 @@
 # Bilanz
 
-Selbst gehostete PWA für Ernährung, Aktivität und Gewicht. Eingabe per Chat über MCP (Claude.ai), Auswertung in der App: Kalorienbudget, Defizit, Makros, Gewichtstrend, Zielplanung und ein Diagramm mit wählbaren Kurven. Mehrbenutzerfähig mit Login.
+Selbst gehostete PWA für Ernährung, Aktivität und Gewicht. Eingabe per Chat über MCP (Claude.ai), Auswertung in der App: Wochenansicht mit Tagesringen, Tagesbalken und Trendkurve, Kalorienbudget, Defizit, Makros, Zielplanung und ein Diagramm mit wählbaren Kurven. Heller, freundlicher Look. Mehrbenutzerfähig mit Login.
 
 ## Schnellstart
 
@@ -113,5 +113,5 @@ docker compose cp app:/data/backups ./backups
 - Kein 2FA/Passkey, keine E-Mail-Bestätigung, kein Passwort-Reset per E-Mail.
 - Kein Datenexport für Nutzer (Löschung nur per Admin-Befehl). Für Gesundheitsdaten fremder Personen (DSGVO) sind Export, Einwilligung und Datenschutzerklärung Pflicht, bevor du die App für Dritte öffnest.
 - Offline nur lesend (zuletzt geladene Daten, Tokens und Sitzungen werden nie zwischengespeichert).
-- Das Defizit des heutigen Tages sinkt mit jeder weiteren Mahlzeit, aussagekräftig ist es erst am Tagesende.
+- Das Defizit des laufenden Tages wird in der Tagesansicht angezeigt, fließt aber nicht in Kurve, Wochenwerte und Durchschnitte ein, weil es erst am Tagesende aussagekräftig ist.
 - Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet.

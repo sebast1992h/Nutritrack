@@ -67,14 +67,53 @@ async function show(t, arg) {
 }
 const shiftDay = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 
-// ---------- Heute ----------
+// ---------- Heute und Woche ----------
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const wdOf = (d) => new Date(d + "T00:00:00Z").getUTCDay();
+const mondayOf = (d) => shiftDay(d, -((wdOf(d) + 6) % 7));
+const dm = (d) => `${+d.slice(8)}.${+d.slice(5, 7)}.`;
+const isoWeek = (d) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7)); return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7); };
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const sgn = (n) => (n == null ? "–" : (n > 0 ? "+" : n < 0 ? "−" : "") + fmt(Math.abs(n)));
+
 async function viewToday() {
   const d = (cur = await api("/day" + (day ? `?date=${day}` : "")));
   day = d.day;
-  const isToday = d.day === d.today.day, e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
-  const mk = e.protein * 4 + e.carbs * 4 + e.fat * 9, scale = Math.max(bud ?? 0, e.kcal, 1);
-  const seg = (c, v) => `<i class="${c}" style="width:${((v / mk) * e.kcal / scale) * 100}%"></i>`;
-  const bar = !e.kcal ? "" : mk ? seg("p", e.protein * 4) + seg("c", e.carbs * 4) + seg("f", e.fat * 9) : `<i class="n" style="width:${(e.kcal / scale) * 100}%"></i>`;
+  const mon = mondayOf(day), sun = shiftDay(mon, 6), today = d.today.day;
+  const [{ rows }, { rows: tr }] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30")]);
+  const isToday = day === today, e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
+
+  // Wochenleiste mit Donut-Ringen (Anteil am Tagesbudget)
+  const strip = rows.map((r) => {
+    const over = r.budget && r.kcal > r.budget, pct = r.budget && r.kcal != null ? Math.min(100, Math.round((r.kcal / r.budget) * 100)) : 0;
+    return `<button class="dy" data-day="${r.day}" ${r.day === day ? 'aria-current="date"' : ""} aria-label="${WD[wdOf(r.day)]} ${dm(r.day)}${pct ? ", " + pct + " Prozent vom Budget" : ""}"><span>${WD[wdOf(r.day)]}</span><div class="ring" style="--pct:${pct};--rc:${over ? "#F5A524" : "#14B8A6"}"><i>${+r.day.slice(8)}</i></div></button>`;
+  }).join("");
+
+  // Tagesbalken der Woche, gestapelt nach Makros, gestrichelt das Ø-Budget
+  const budgets = rows.map((r) => r.budget).filter((v) => v != null), avgBud = mean(budgets);
+  const scale = Math.max(1, ...rows.map((r) => r.kcal ?? 0), ...budgets) * 1.05;
+  const bars = rows.map((r) => {
+    const lbl = `${WD[wdOf(r.day)]} ${dm(r.day)}${r.kcal != null ? ", " + fmt(r.kcal) + " kcal" : ", keine Mahlzeiten"}`;
+    if (r.kcal == null) return `<button class="col" data-day="${r.day}" aria-label="${lbl}"></button>`;
+    const h = (r.kcal / scale) * 150, mk = r.protein * 4 + r.carbs * 4 + r.fat * 9, seg = (v, c) => `<i style="height:${(h * v) / mk}px;background:var(${c})"></i>`;
+    return `<button class="col" data-day="${r.day}" aria-label="${lbl}" style="opacity:${r.day === day ? 1 : 0.55}"><div class="stack">${mk ? seg(r.fat * 9, "--f") + seg(r.carbs * 4, "--c") + seg(r.protein * 4, "--p") : `<i style="height:${h}px;background:var(--muted)"></i>`}</div></button>`;
+  }).join("");
+  const labels = rows.map((r) => `<div><span class="muted">${WD[wdOf(r.day)]}</span><br><span class="${r.day !== today && r.deficit > 0 ? "good" : r.day !== today && r.deficit < 0 ? "warnc" : "muted"}">${r.day === today ? "offen" : sgn(r.deficit)}</span></div>`).join("");
+
+  // Trendkurve der letzten 30 Tage
+  const tv = tr.map((r) => r.trend).filter((v) => v != null);
+  let spark = "";
+  if (tv.length > 1) {
+    const lo = Math.min(...tv), hi = Math.max(...tv), n = tv.length;
+    const pts = tv.map((v, i) => `${((i * 320) / (n - 1)).toFixed(1)},${(6 + 26 * (1 - (v - lo) / (hi - lo || 1))).toFixed(1)}`);
+    spark = `<svg viewBox="0 0 320 40" width="100%" height="44" role="img" aria-label="Gewichtstrend der letzten 30 Tage von ${fmt(tv[0], 1)} auf ${fmt(tv.at(-1), 1)} Kilogramm" style="margin-top:10px"><polyline points="${pts.join(" ")}" fill="none" stroke="var(--s1)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${pts.at(-1).split(",")[0]}" cy="${pts.at(-1).split(",")[1]}" r="4.5" fill="var(--s1)"/></svg>`;
+  }
+  const tracked = rows.filter((r) => r.kcal != null);
+
+  // Kalorienbalken des gewählten Tages
+  const mk = e.protein * 4 + e.carbs * 4 + e.fat * 9, sc = Math.max(bud ?? 0, e.kcal, 1);
+  const seg = (c, v) => `<i class="${c}" style="width:${((v / mk) * e.kcal / sc) * 100}%"></i>`;
+  const bar = !e.kcal ? "" : mk ? seg("p", e.protein * 4) + seg("c", e.carbs * 4) + seg("f", e.fat * 9) : `<i class="n" style="width:${(e.kcal / sc) * 100}%"></i>`;
   const hero = bud == null
     ? `<div class="big">${fmt(e.kcal)}<span class="lbl">kcal gegessen</span></div>`
     : `<div class="big ${rem < 0 ? "over" : ""}">${fmt(Math.abs(rem))}<span class="lbl">kcal ${rem < 0 ? "drüber" : "übrig"}</span></div>`;
@@ -88,27 +127,34 @@ async function viewToday() {
     return `<li><span class="muted small">${esc(i.time)}</span><div><button class="name" data-edit="${i.kind}:${i.id}">${esc(name)}</button>${tag}<div class="muted small">${esc(sub)}</div></div><span class="val">${val}</span><button class="x" data-del="${i.kind}:${i.id}" aria-label="${esc(name)} löschen">×</button></li>`;
   };
   const M = [["Protein", "protein", "--p", "protein_g"], ["Kohlenhydrate", "carbs", "--c", "carbs_g"], ["Fett", "fat", "--f", "fat_g"]];
+  const dayName = new Date(day + "T00:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+
   $("#view").innerHTML = `
-    <div class="daynav"><button data-shift="-1" aria-label="Vortag">‹</button>
-      <input type="date" id="dp" value="${d.day}" max="${d.today.day}" aria-label="Datum" style="width:auto;text-align:center;font-weight:600">
-      <button data-shift="1" aria-label="Folgetag" ${isToday ? "disabled" : ""}>›</button></div>
+    <div class="wkhead"><div><h1>Woche ${isoWeek(day)}</h1><div class="muted">${dm(mon)} – ${dm(sun)}${sun.slice(0, 4)}</div></div>
+      <div class="nv"><button data-wk="-7" aria-label="Vorherige Woche">‹</button><button data-wk="7" aria-label="Nächste Woche" ${sun >= today ? "disabled" : ""}>›</button></div></div>
+    <div class="strip" role="group" aria-label="Tage der Woche">${strip}</div>
+    <div class="dayline"><span>${dayName}</span>${isToday ? "" : '<button class="link" data-today>Zu heute</button>'}</div>
     <section class="card hero" aria-label="Tagesbilanz">${hero}<div class="bar" role="img" aria-label="Gegessene Kalorien nach Makronährstoffen">${bar}</div>
-      <div class="muted small">Segmente: Protein, Kohlenhydrate, Fett</div>
       <div class="facts"><div><b>${fmt(e.kcal)}</b><span class="muted small">gegessen</span></div><div><b>${fmt(bud)}</b><span class="muted small">Budget inkl. Training</span></div>
       <div><b>${fmt(d.burned_kcal)}</b><span class="muted small">Training</span></div>
-      <div><b class="${def > 0 ? "good" : def < 0 ? "warnc" : ""}">${def == null ? "–" : fmt(Math.abs(def))}</b><span class="muted small">${def != null && def < 0 ? "Überschuss" : "Defizit"}</span></div>
-      <div><b>${d.trend_kg == null ? "–" : fmt(d.trend_kg, 1) + " kg"}</b><span class="muted small">Gewichtstrend</span></div></div>
-      ${isToday && def != null ? '<p class="muted small">Der Tag läuft noch: Das Defizit sinkt mit jeder weiteren Mahlzeit.</p>' : ""}</section>
+      <div><b class="${def > 0 ? "good" : def < 0 ? "warnc" : ""}">${def == null ? "–" : fmt(Math.abs(def))}</b><span class="muted small">${def != null && def < 0 ? "Überschuss" : "Defizit"}</span></div></div>
+      ${isToday && def != null ? '<p class="muted small" style="margin-bottom:0">Der Tag läuft noch: Das Defizit sinkt mit jeder weiteren Mahlzeit.</p>' : ""}</section>
     ${p.target_kcal == null ? '<div class="hint">Für Kalorienziel und Defizit braucht Bilanz Größe, Geburtsjahr, Geschlecht und ein Gewicht. Ergänze sie im Tab „Ziel“ oder sag es Claude.</div>' : ""}
     ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}
-    <h2>Makronährstoffe</h2><div class="card">${M.map(([l, k, c, t]) => `<div class="macro"><span>${l}</span><div class="track"><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></div><span class="small">${fmt(e[k])}${p[t] ? " / " + fmt(p[t]) : ""} g</span></div>`).join("")}</div>
-    <h2>Einträge</h2><div class="card">${items.length ? `<ul class="entries">${items.map(row).join("")}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
+    <div class="tiles">${M.map(([l, k, c, t]) => `<div class="tile">${l}<b>${fmt(e[k])}<small>${p[t] ? " / " + fmt(p[t]) : ""} g</small></b><span><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></span></div>`).join("")}</div>
+    <h2>Diese Woche</h2>
+    <div class="card"><div class="stats"><div>Ø Kalorien<b>${fmt(mean(tracked.map((r) => r.kcal)))}</b></div><div>Ø Defizit<b>${fmt(mean(rows.map((r) => r.deficit).filter((v) => v != null)))}</b></div><div>Gewichtstrend<b>${d.trend_kg == null ? "–" : fmt(d.trend_kg, 1) + " kg"}</b></div></div>${spark}
+      <div class="wk" role="group" aria-label="Kalorien je Tag" style="margin-top:14px">${avgBud ? `<div class="line" style="bottom:${(avgBud / scale) * 150}px"></div>` : ""}${bars}</div>
+      <div class="wl">${labels}</div>
+      <p class="muted small" style="margin:10px 0 0">Zahl unter dem Tag: Defizit (+) oder Überschuss (−). Gestrichelt: Ø Tagesbudget${avgBud ? " " + fmt(avgBud) + " kcal" : ""}.</p></div>
+    <h2>Einträge am ${dm(day)}</h2><div class="card">${items.length ? `<ul class="entries">${items.map(row).join("")}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
     <button class="fab" data-add aria-label="Eintrag hinzufügen">+</button>`;
-  const v = $("#view"), map = new Map(items.map((i) => [i.kind + ":" + i.id, i]));
-  $("#dp").onchange = (ev) => { if (ev.target.value) { day = ev.target.value; show("today"); } };
-  v.onclick = async (ev) => {
+  const map = new Map(items.map((i) => [i.kind + ":" + i.id, i]));
+  $("#view").onclick = async (ev) => {
     const b = ev.target.closest("button"); if (!b) return;
-    if (b.dataset.shift) { day = shiftDay(day, Number(b.dataset.shift)); show("today"); }
+    if (b.dataset.day) { day = b.dataset.day; show("today"); }
+    else if (b.dataset.wk) { day = shiftDay(day, Number(b.dataset.wk)); if (day > today) day = today; show("today"); }
+    else if (b.hasAttribute("data-today")) { day = null; show("today"); }
     else if (b.hasAttribute("data-add")) openForm("meal");
     else if (b.dataset.edit) openForm(b.dataset.edit.split(":")[0], map.get(b.dataset.edit));
     else if (b.dataset.del && confirm("Eintrag löschen?")) { const [k, id] = b.dataset.del.split(":"); await api(`/entries/${k}/${id}`, "DELETE").catch((er) => alert(er.message)); show("today"); }
