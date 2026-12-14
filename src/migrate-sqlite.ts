@@ -10,7 +10,7 @@ export async function migrateSqliteIfPresent() {
   const count = await pool.query("SELECT COUNT(*) c FROM users");
   if (Number(count.rows[0].c) > 0) return false;
 
-  const sqlite = new DatabaseSync(path, { readonly: true });
+  const sqlite = new DatabaseSync(path, { readOnly: true });
   const rows = <T>(sql: string) => sqlite.prepare(sql).all() as T[];
   const client = await pool.connect();
   try {

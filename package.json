@@ -8,7 +8,8 @@
     "start": "node src/index.ts",
     "admin": "node src/admin.ts",
     "dev": "node --watch src/index.ts",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
   },
   "engines": {
     "node": ">=22.18"
@@ -17,5 +18,10 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "pg": "^8.16.3",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "@types/pg": "^8.15.4",
+    "typescript": "^5.8.3"
   }
 }
