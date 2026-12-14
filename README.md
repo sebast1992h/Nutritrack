@@ -65,6 +65,20 @@ Läuft ein Token ab, antwortet der Server mit 401. Dann erstellst du einen neuen
 
 Zusätzlich nötig, aber nicht Teil der Software: Firewall (nur 22/80/443), SSH nur per Key, automatische Updates, verschlüsselte externe Backups.
 
+## Audit-Trail
+
+Nutritrack erfasst Datenänderungen in der PWA und über MCP/Claude in einer unveränderlichen PostgreSQL-Historie. Mahlzeiten, Aktivitäten, Gewichte, Wasser, Favoriten und Profil-/Zieländerungen enthalten vorherigen und neuen Zustand.
+
+Im Tab „Audit“ können aktive Aktionen einzeln rückgängig gemacht werden. Mehrere Änderungen eines MCP-Requests gehören zu derselben Batch-ID. Konflikte werden erkannt, wenn ein Eintrag nach seiner Erfassung verändert oder gelöscht wurde.
+
+## PostgreSQL
+
+Nutritrack verwendet PostgreSQL als Datenbank. Beim `docker compose up` werden Datenbank und Schema automatisch gestartet bzw. angelegt.
+
+Die Daten liegen im Docker-Volume `postgres-data`. Zusätzlich dient `nutritrack-data` weiterhin für Daten unter `/data` und lokale Dateien.
+
+Die Zugangsdaten können in `.env` über `POSTGRES_USER`, `POSTGRES_PASSWORD` und `POSTGRES_DB` gesetzt werden.
+
 ## MCP-Tools
 
 | Tool | Zweck |
@@ -136,7 +150,7 @@ docker compose cp app:/data/backups ./backups
 
 ## Bekannte Grenzen
 
-- SQLite statt Postgres, Anmeldung am MCP per Token im Header statt OAuth.
+- Anmeldung am MCP per Token im Header statt OAuth.
 - Kein 2FA/Passkey, keine E-Mail-Bestätigung, kein Passwort-Reset per E-Mail.
 - Kein Datenexport für Nutzer (Löschung nur per Admin-Befehl). Für Gesundheitsdaten fremder Personen (DSGVO) sind Export, Einwilligung und Datenschutzerklärung Pflicht, bevor du die App für Dritte öffnest.
 - Favoriten und häufige Mahlzeiten sind Vorlagen für einen Portionswert. Gemischte Gerichte mit unterschiedlichen Mengen musst du beim Eintragen anpassen.

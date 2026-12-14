@@ -1,6 +1,6 @@
 // Authentifizierung: Passwort-Hashing, Sitzungen, API-Tokens, Rate-Limits, Registrierungsregeln.
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { db } from "./db.ts";
+import { get, all, execute } from "./db.ts";
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 // Konstantzeit-Vergleich zweier Strings (über Digests, damit die Länge nichts verrät)
@@ -31,68 +31,80 @@ let dummy: string | undefined;
 export async function dummyCheck(pw: string) { dummy ??= await hashPw("dummy"); await checkPw(pw, dummy); } // gleiche Laufzeit bei unbekannter E-Mail
 
 // ---------- Rate-Limits (in der Datenbank, überleben Neustarts) ----------
-export function bump(key: string, windowMs: number): number {
+export async function bump(key: string, windowMs: number): Promise<number> {
   const now = Date.now();
-  db.prepare(`INSERT INTO rate_limits(key,n,reset) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET
-    n=CASE WHEN reset<? THEN 1 ELSE n+1 END, reset=CASE WHEN reset<? THEN ? ELSE reset END`).run(key, now + windowMs, now, now, now + windowMs);
-  return (db.prepare("SELECT n FROM rate_limits WHERE key=?").get(key) as any).n;
+  await execute(`INSERT INTO rate_limits(key,n,reset_at) VALUES($1,1,$2)
+    ON CONFLICT(key) DO UPDATE SET
+    n=CASE WHEN rate_limits.reset_at<$3 THEN 1 ELSE rate_limits.n+1 END,
+    reset_at=CASE WHEN rate_limits.reset_at<$3 THEN $4 ELSE rate_limits.reset_at END`,
+    [key, now + windowMs, now, now + windowMs]);
+  return (await get<{ n: number }>("SELECT n FROM rate_limits WHERE key=$1", [key]))!.n;
 }
-export const over = (key: string, max: number, windowMs: number) => bump(key, windowMs) > max;           // zählt und prüft
-export const blocked = (key: string, max: number) => { const r = db.prepare("SELECT n,reset FROM rate_limits WHERE key=?").get(key) as any; return !!r && r.reset > Date.now() && r.n >= max; }; // prüft nur
-export const clearLimit = (key: string) => void db.prepare("DELETE FROM rate_limits WHERE key=?").run(key);
+export const over = async (key: string, max: number, windowMs: number) => (await bump(key, windowMs)) > max;
+export const blocked = async (key: string, max: number) => {
+  const r = await get<{ n: number; reset_at: number }>("SELECT n,reset_at FROM rate_limits WHERE key=$1", [key]);
+  return !!r && r.reset_at > Date.now() && r.n >= max;
+};
+export const clearLimit = (key: string) => execute("DELETE FROM rate_limits WHERE key=$1", [key]);
 
 // ---------- Sitzungen ----------
 export const SESSION_DAYS = Number(process.env.SESSION_DAYS ?? 30);      // absolute Lebensdauer
 const IDLE_DAYS = Number(process.env.SESSION_IDLE_DAYS ?? 14);           // Ablauf bei Nichtbenutzung
-export function createSession(userId: number, ua: string) {
+export async function createSession(userId: number, ua: string) {
   const t = randomBytes(32).toString("base64url"), now = Date.now();
-  db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at,created_at,last_seen,ua) VALUES(?,?,?,?,?,?)").run(sha(t), userId, now + SESSION_DAYS * 864e5, now, now, ua.slice(0, 200));
+  await execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at,last_seen,ua) VALUES($1,$2,$3,$4,$5,$6)",
+    [sha(t), userId, now + SESSION_DAYS * 864e5, now, now, ua.slice(0, 200)]);
   return t;
 }
-export function findSession(token: string) {
+export async function findSession(token: string) {
   const now = Date.now();
-  const r = db.prepare("SELECT rowid AS id,user_id,last_seen FROM sessions WHERE token_hash=? AND expires_at>? AND last_seen>?").get(sha(token), now, now - IDLE_DAYS * 864e5) as any;
+  const r = await get<{ id: number; user_id: number; last_seen: number }>(
+    "SELECT id,user_id,last_seen FROM sessions WHERE token_hash=$1 AND expires_at>$2 AND last_seen>$3",
+    [sha(token), now, now - IDLE_DAYS * 864e5]);
   if (!r) return null;
-  if (now - r.last_seen > 36e5) db.prepare("UPDATE sessions SET last_seen=? WHERE rowid=?").run(now, r.id);
+  if (now - r.last_seen > 36e5) await execute("UPDATE sessions SET last_seen=$1 WHERE id=$2", [now, r.id]);
   return { id: r.id as number, userId: r.user_id as number };
 }
 
 // ---------- API-Tokens (mit Ablaufdatum) ----------
-export function createToken(userId: number, name: string, days: number) {
+export async function createToken(userId: number, name: string, days: number) {
   const token = "nt_" + randomBytes(24).toString("base64url"), exp = Date.now() + days * 864e5;
-  const r = db.prepare("INSERT INTO api_tokens(user_id,name,token_hash,expires_at) VALUES(?,?,?,?)").run(userId, name, sha(token), exp);
-  return { id: Number(r.lastInsertRowid), token, expires_at: exp };
+  const r = await get<{ id: number }>("INSERT INTO api_tokens(user_id,name,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id",
+    [userId, name, sha(token), exp]);
+  return { id: r!.id, token, expires_at: exp };
 }
-export function authToken(token: string) {
-  const r = db.prepare("SELECT id,user_id FROM api_tokens WHERE token_hash=? AND (expires_at IS NULL OR expires_at>?)").get(sha(token), Date.now()) as any;
+export async function authToken(token: string) {
+  const r = await get<{ id: number; user_id: number }>(
+    "SELECT id,user_id FROM api_tokens WHERE token_hash=$1 AND (expires_at IS NULL OR expires_at>$2)",
+    [sha(token), Date.now()]);
   return r ? { id: r.id as number, userId: r.user_id as number } : null;
 }
 
 // ---------- Registrierung: closed (Standard) | invite (mit INVITE_CODE) | open ----------
 const REG = ["open", "invite"].includes(process.env.REGISTRATION ?? "") ? (process.env.REGISTRATION as string) : "closed";
 const INVITE = process.env.INVITE_CODE ?? "";
-export const userCount = () => (db.prepare("SELECT COUNT(*) c FROM users").get() as any).c as number;
+export const userCount = async () => Number((await get<{ c: string }>("SELECT COUNT(*) c FROM users"))!.c);
 let setupCode = "";
 // Code, der gerade für die Registrierung gilt. Solange kein Konto existiert, ist das INVITE_CODE oder ein zufälliger Einrichtungscode im Server-Log.
-export function regCode() {
-  if (userCount() > 0) return INVITE;
+export async function regCode() {
+  if ((await userCount()) > 0) return INVITE;
   if (INVITE) return INVITE;
   if (!setupCode) { setupCode = randomBytes(9).toString("base64url"); console.log(`\n>>> EINRICHTUNGSCODE für das erste Konto: ${setupCode}\n`); }
   return setupCode;
 }
-export function regMode(): "open" | "code" | "closed" {
+export async function regMode(): Promise<"open" | "code" | "closed"> {
   if (REG === "open") return "open";
-  if (userCount() === 0) return "code";
+  if ((await userCount()) === 0) return "code";
   return REG === "invite" && INVITE ? "code" : "closed";
 }
-export const isSetup = () => userCount() === 0;
+export const isSetup = async () => (await userCount()) === 0;
 export function warnConfig() {
   if (REG === "open") console.warn("WARNUNG: REGISTRATION=open, jeder darf sich registrieren.");
   if (REG === "invite" && !INVITE) console.warn("WARNUNG: REGISTRATION=invite ohne INVITE_CODE, Registrierung bleibt geschlossen.");
 }
 
-export function cleanup() {
+export async function cleanup() {
   const now = Date.now();
-  db.prepare("DELETE FROM sessions WHERE expires_at<? OR last_seen<?").run(now, now - IDLE_DAYS * 864e5);
-  db.prepare("DELETE FROM rate_limits WHERE reset<?").run(now);
+  await execute("DELETE FROM sessions WHERE expires_at<$1 OR last_seen<$2", [now, now - IDLE_DAYS * 864e5]);
+  await execute("DELETE FROM rate_limits WHERE reset_at<$1", [now]);
 }

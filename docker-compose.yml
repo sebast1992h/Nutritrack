@@ -2,6 +2,9 @@ services:
   app:
     build: .
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}   # https://… aktiviert Secure-Cookies
       REGISTRATION: ${REGISTRATION:-closed}              # closed | invite | open
@@ -9,8 +12,9 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}                     # 1, wenn Caddy/Tunnel davor sitzt
       SESSION_DAYS: ${SESSION_DAYS:-30}
       SESSION_IDLE_DAYS: ${SESSION_IDLE_DAYS:-14}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nutritrack}:${POSTGRES_PASSWORD:-nutritrack}@postgres:5432/${POSTGRES_DB:-nutritrack}
     volumes:
-      - nutritrack-data:/data                                # Datenbank und Backups
+      - nutritrack-data:/data
     ports:
       - "${BIND:-127.0.0.1}:${PORT:-3000}:3000"          # BIND=0.0.0.0 öffnet den Port im Heimnetz (nur für Tests)
     read_only: true
@@ -19,6 +23,25 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 768m
     pids_limit: 200
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nutritrack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nutritrack}
+      POSTGRES_DB: ${POSTGRES_DB:-nutritrack}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nutritrack} -d ${POSTGRES_DB:-nutritrack}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
@@ -43,4 +66,5 @@ services:
 
 volumes:
   nutritrack-data:
+  postgres-data:
   caddy-data:

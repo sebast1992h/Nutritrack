@@ -2,10 +2,12 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { z } from "zod";
-import { backup, db } from "./db.ts";
+import { get, all, execute } from "./db.ts";
+import { migrateSqliteIfPresent } from "./migrate-sqlite.ts";
 import * as core from "./core.ts";
 import * as auth from "./auth.ts";
 import { handleMcp } from "./mcp.ts";
+import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const SECURE = (process.env.PUBLIC_URL ?? "").startsWith("https://");
@@ -25,20 +27,20 @@ const cookie = (req: http.IncomingMessage, name: string) => req.headers.cookie?.
 const ipOf = (req: http.IncomingMessage) => (TRUST_PROXY ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "") || req.socket.remoteAddress || "?";
 const tooMany = () => new HttpError(429, "Zu viele Versuche. Bitte später erneut versuchen.");
 
-function session(req: http.IncomingMessage) {
+async function session(req: http.IncomingMessage) {
   const sid = cookie(req, "sid");
-  const s = sid ? auth.findSession(sid) : null;
-  const user = s ? core.getUser(s.userId) : undefined;
+  const s = sid ? await auth.findSession(sid) : null;
+  const user = s ? await core.getUser(s.userId) : undefined;
   return user ? { user, sid: s!.id } : null;
 }
-function startSession(req: http.IncomingMessage, res: http.ServerResponse, userId: number) {
-  const t = auth.createSession(userId, String(req.headers["user-agent"] ?? ""));
+async function startSession(req: http.IncomingMessage, res: http.ServerResponse, userId: number) {
+  const t = await auth.createSession(userId, String(req.headers["user-agent"] ?? ""));
   res.setHeader("Set-Cookie", `sid=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${auth.SESSION_DAYS * 86400}${SECURE ? "; Secure" : ""}`);
 }
-function assertRegistration(invite?: string) {
-  const m = auth.regMode();
+async function assertRegistration(invite?: string) {
+  const m = await auth.regMode();
   if (m === "closed") throw new HttpError(403, "Die Registrierung ist geschlossen.");
-  if (m === "code" && !(invite && auth.safeEq(invite, auth.regCode()))) throw new HttpError(403, "Code ungültig");
+  if (m === "code" && !(invite && auth.safeEq(invite, await auth.regCode()))) throw new HttpError(403, "Code ungültig");
 }
 
 const email = z.string().email().max(200).transform((s) => s.toLowerCase());
@@ -50,98 +52,117 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   if ((m === "POST" || m === "PUT") && !(req.headers["content-type"] ?? "").includes("application/json")) throw new HttpError(415, "JSON erforderlich");
   const ip = ipOf(req);
 
-  if (p === "/api/config" && m === "GET") return send(res, 200, { registration: auth.regMode(), setup: auth.isSetup() });
+  if (p === "/api/config" && m === "GET") return send(res, 200, { registration: await auth.regMode(), setup: await auth.isSetup() });
   if (p === "/api/register" && m === "POST") {
-    if (auth.over("reg:ip:" + ip, 5, 36e5)) throw tooMany();
+    if (await auth.over("reg:ip:" + ip, 5, 36e5)) throw tooMany();
     const b = Register.parse(await readJson(req));
-    assertRegistration(b.invite);
+    await assertRegistration(b.invite);
     const pw = await auth.hashPw(b.password);
-    assertRegistration(b.invite);            // Zustand kann sich während des Hashens geändert haben (erstes Konto)
+    await assertRegistration(b.invite);            // Zustand kann sich während des Hashens geändert haben (erstes Konto)
     try {
-      const r = db.prepare("INSERT INTO users(email,pw,tz) VALUES(?,?,?)").run(b.email, pw, b.tz ?? "Europe/Berlin");
-      startSession(req, res, Number(r.lastInsertRowid));
+      const r = await get<{ id: number }>("INSERT INTO users(email,pw,tz) VALUES($1,$2,$3) RETURNING id",
+        [b.email, pw, b.tz ?? "Europe/Berlin"]);
+      await startSession(req, res, r!.id);
     } catch (e) { throw new HttpError(409, String(e).includes("UNIQUE") ? "E-Mail bereits registriert" : "Registrierung fehlgeschlagen"); }
     return send(res, 201, { ok: true });
   }
   if (p === "/api/login" && m === "POST") {
     const b = Login.parse(await readJson(req));
     const ak = "login:acct:" + auth.sha(b.email).slice(0, 16), ik = "login:ip:" + ip;
-    if (auth.blocked(ak, 10) || auth.blocked(ik, 30)) throw tooMany();   // 10 Fehlversuche pro Konto, 30 pro IP in 15 Minuten
-    const row = db.prepare("SELECT id, pw FROM users WHERE email=?").get(b.email) as any;
+    if (await auth.blocked(ak, 10) || await auth.blocked(ik, 30)) throw tooMany();
+    const row = await get<{ id: number; pw: string }>("SELECT id,pw FROM users WHERE email=$1", [b.email]);
     let ok = false, rehash = false;
     if (row) ({ ok, rehash } = await auth.checkPw(b.password, row.pw)); else await auth.dummyCheck(b.password);
-    if (!ok) { auth.bump(ak, 9e5); auth.bump(ik, 9e5); throw new HttpError(401, "E-Mail oder Passwort falsch"); }
-    auth.clearLimit(ak);
-    if (rehash) db.prepare("UPDATE users SET pw=? WHERE id=?").run(await auth.hashPw(b.password), row.id);
-    startSession(req, res, row.id);
+    if (!ok) { await auth.bump(ak, 9e5); await auth.bump(ik, 9e5); throw new HttpError(401, "E-Mail oder Passwort falsch"); }
+    await auth.clearLimit(ak);
+    if (rehash) await execute("UPDATE users SET pw=$1 WHERE id=$2", [await auth.hashPw(b.password), row!.id]);
+    await startSession(req, res, row!.id);
     return send(res, 200, { ok: true });
   }
 
-  const s = session(req);
+  const s = await session(req);
   if (!s) throw new HttpError(401, "Nicht angemeldet");
   const u = s.user;
-  if (auth.over("api:" + u.id, 600, 6e4)) throw tooMany();
+  const pwaActor: Actor = { actorType:"user", actorName:u.email, source:"pwa" };
+  if (await auth.over("api:" + u.id, 600, 6e4)) throw tooMany();
   let mm: RegExpMatchArray | null;
 
   if (p === "/api/me" && m === "GET") return send(res, 200, { user: u });
   if (p === "/api/logout" && m === "POST") {
-    const sid = cookie(req, "sid"); if (sid) db.prepare("DELETE FROM sessions WHERE token_hash=?").run(auth.sha(sid));
+    const sid = cookie(req, "sid"); if (sid) await execute("DELETE FROM sessions WHERE token_hash=$1", [auth.sha(sid)]);
     res.setHeader("Set-Cookie", "sid=; HttpOnly; Path=/; Max-Age=0"); return send(res, 200, { ok: true });
   }
   if (p === "/api/password" && m === "POST") {
     const b = z.object({ current: z.string().max(200), next: NewPw }).parse(await readJson(req));
     const ak = "login:acct:" + auth.sha(u.email).slice(0, 16);
-    if (auth.blocked(ak, 10)) throw tooMany();
-    const row = db.prepare("SELECT pw FROM users WHERE id=?").get(u.id) as any;
-    if (!(await auth.checkPw(b.current, row.pw)).ok) { auth.bump(ak, 9e5); throw new HttpError(403, "Aktuelles Passwort ist falsch"); }
+    if (await auth.blocked(ak, 10)) throw tooMany();
+    const row = await get<{ pw: string }>("SELECT pw FROM users WHERE id=$1", [u.id]);
+    if (!(await auth.checkPw(b.current, row!.pw)).ok) { await auth.bump(ak, 9e5); throw new HttpError(403, "Aktuelles Passwort ist falsch"); }
     if (b.current === b.next) throw new HttpError(400, "Das neue Passwort muss sich vom alten unterscheiden");
-    db.prepare("UPDATE users SET pw=? WHERE id=?").run(await auth.hashPw(b.next), u.id);
-    db.prepare("DELETE FROM sessions WHERE user_id=? AND rowid<>?").run(u.id, s.sid);   // alle anderen Geräte abmelden
+    await execute("UPDATE users SET pw=$1 WHERE id=$2", [await auth.hashPw(b.next), u.id]);
+    await execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", [u.id, s.sid]);
     return send(res, 200, { ok: true });
   }
   if (p === "/api/sessions" && m === "GET") {
-    const rows = db.prepare("SELECT rowid AS id, created_at, last_seen, ua FROM sessions WHERE user_id=? ORDER BY last_seen DESC").all(u.id) as any[];
+    const rows = await all("SELECT id,created_at,last_seen,ua FROM sessions WHERE user_id=$1 ORDER BY last_seen DESC", [u.id]);
     return send(res, 200, { sessions: rows.map((r) => ({ ...r, current: r.id === s.sid })) });
   }
-  if (p === "/api/sessions" && m === "DELETE") { db.prepare("DELETE FROM sessions WHERE user_id=? AND rowid<>?").run(u.id, s.sid); return send(res, 200, { ok: true }); }
-  if ((mm = p.match(/^\/api\/sessions\/(\d+)$/)) && m === "DELETE") { db.prepare("DELETE FROM sessions WHERE rowid=? AND user_id=?").run(Number(mm[1]), u.id); return send(res, 200, { ok: true }); }
-  if (p === "/api/profile" && m === "PUT") return send(res, 200, { user: core.updateProfile(u, await readJson(req)) });
-  if (p === "/api/day" && m === "GET") return send(res, 200, core.daySummary(u, core.D.optional().parse(url.searchParams.get("date") ?? undefined)));
+  if (p === "/api/sessions" && m === "DELETE") { await execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", [u.id, s.sid]); return send(res, 200, { ok: true }); }
+  if ((mm = p.match(/^\/api\/sessions\/(\d+)$/)) && m === "DELETE") { await execute("DELETE FROM sessions WHERE id=$1 AND user_id=$2", [Number(mm[1]), u.id]); return send(res, 200, { ok: true }); }
+  if (p === "/api/profile" && m === "PUT") return send(res, 200, { user: await core.updateProfile(u, await readJson(req), pwaActor) });
+  if (p === "/api/day" && m === "GET") return send(res, 200, await core.daySummary(u, core.D.optional().parse(url.searchParams.get("date") ?? undefined)));
   if (p === "/api/series" && m === "GET") {
     const to = core.D.default(core.nowIn(u.tz).day).parse(url.searchParams.get("to") ?? undefined);
     const days = Math.min(800, Math.max(1, Number(url.searchParams.get("days")) || 30));
     const from = core.D.default(core.addDays(to, -(days - 1))).parse(url.searchParams.get("from") ?? undefined);
-    return send(res, 200, { rows: core.series(u, from, to) });
+    return send(res, 200, { rows: await core.series(u, from, to) });
   }
   if ((mm = p.match(/^\/api\/entries\/(\w+)(?:\/(\d+))?$/)) && core.isKind(mm[1])) {
     const kind = mm[1], id = Number(mm[2]);
-    if (m === "POST" && !mm[2]) return send(res, 201, core.addEntry(u, kind, await readJson(req), "pwa"));
-    if (m === "PUT" && mm[2]) return send(res, 200, core.updateEntry(u, kind, id, await readJson(req)));
-    if (m === "DELETE" && mm[2]) return send(res, 200, core.deleteEntry(u, kind, id));
+    if (m === "POST" && !mm[2]) return send(res, 201, await core.addEntry(u, kind, await readJson(req), "pwa", pwaActor));
+    if (m === "PUT" && mm[2]) return send(res, 200, await core.updateEntry(u, kind, id, await readJson(req), pwaActor));
+    if (m === "DELETE" && mm[2]) return send(res, 200, await core.deleteEntry(u, kind, id, pwaActor));
   }
-  if (p === "/api/forecast" && m === "GET") return send(res, 200, core.forecast(u));
-  if (p === "/api/favorites" && m === "GET") return send(res, 200, { favorites: core.listFavorites(u), frequent: core.frequentMeals(u) });
-  if (p === "/api/favorites" && m === "POST") return send(res, 201, core.saveFavorite(u, await readJson(req)));
-  if ((mm = p.match(/^\/api\/favorites\/(\d+)$/)) && m === "DELETE") return send(res, 200, core.deleteFavorite(u, Number(mm[1])));
-  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: db.prepare("SELECT id,name,last_used,created_at,expires_at FROM api_tokens WHERE user_id=? ORDER BY id").all(u.id) });
+  if (p === "/api/forecast" && m === "GET") return send(res, 200, await core.forecast(u));
+  if (p === "/api/audit" && m === "GET") {
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+    return send(res, 200, { events: await listAudit(u.id, limit) });
+  }
+  if ((mm = p.match(/^\/api\/audit\/(\d+)\/undo$/)) && m === "POST") {
+    try { return send(res, 200, await undoAuditEvent(u.id, Number(mm[1]))); }
+    catch (e) { throw new HttpError(409, (e as Error).message); }
+  }
+  if ((mm = p.match(/^\/api\/audit\/batch\/([^/]+)\/undo$/)) && m === "POST") {
+    const events = await all<{ id:number }>("SELECT id FROM audit_events WHERE user_id=$1 AND batch_id=$2 AND status='active' ORDER BY id",
+      [u.id,decodeURIComponent(mm[1])]);
+    let undone = 0;
+    for (const event of events) {
+      try { await undoAuditEvent(u.id,event.id); undone++; } catch {}
+    }
+    return send(res, 200, { undone });
+  }
+  if (p === "/api/favorites" && m === "GET") return send(res, 200, { favorites: await core.listFavorites(u), frequent: await core.frequentMeals(u) });
+  if (p === "/api/favorites" && m === "POST") return send(res, 201, await core.saveFavorite(u, await readJson(req), pwaActor));
+  if ((mm = p.match(/^\/api\/favorites\/(\d+)$/)) && m === "DELETE") return send(res, 200, await core.deleteFavorite(u, Number(mm[1]), pwaActor));
+  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: await all("SELECT id,name,last_used,created_at,expires_at FROM api_tokens WHERE user_id=$1 ORDER BY id", [u.id]) });
   if (p === "/api/tokens" && m === "POST") {
     const b = z.object({ name: z.string().min(1).max(60), days: z.number().int().min(1).max(365).default(90) }).parse(await readJson(req));
-    return send(res, 201, auth.createToken(u.id, b.name, b.days)); // Klartext nur dieses eine Mal
+    return send(res, 201, await auth.createToken(u.id, b.name, b.days)); // Klartext nur dieses eine Mal
   }
-  if ((mm = p.match(/^\/api\/tokens\/(\d+)$/)) && m === "DELETE") { db.prepare("DELETE FROM api_tokens WHERE id=? AND user_id=?").run(Number(mm[1]), u.id); return send(res, 200, { ok: true }); }
+  if ((mm = p.match(/^\/api\/tokens\/(\d+)$/)) && m === "DELETE") { await execute("DELETE FROM api_tokens WHERE id=$1 AND user_id=$2", [Number(mm[1]), u.id]); return send(res, 200, { ok: true }); }
   throw new HttpError(404, "Nicht gefunden");
 }
 
 async function mcp(req: http.IncomingMessage, res: http.ServerResponse, m: string) {
   if (m !== "POST") { res.setHeader("Allow", "POST"); throw new HttpError(405, "Nur POST"); }
   const ip = ipOf(req), fk = "mcp:fail:" + ip;
-  if (auth.blocked(fk, 30)) throw tooMany();                                 // 30 ungültige Tokens pro 10 Minuten und IP
+  if (await auth.blocked(fk, 30)) throw tooMany();
   const auth_ = req.headers.authorization ?? "";
   const tok = auth_.startsWith("Bearer ") ? auth_.slice(7).trim() : "";
-  const row = tok ? auth.authToken(tok) : null;
-  if (!row) { auth.bump(fk, 6e5); res.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"'); throw new HttpError(401, "Token fehlt, ist ungültig oder abgelaufen"); }
-  if (auth.over("mcp:tok:" + row.id, 120, 6e4)) { res.setHeader("Retry-After", "60"); throw tooMany(); }   // 120 Anfragen pro Minute und Token
-  db.prepare("UPDATE api_tokens SET last_used=? WHERE id=?").run(new Date().toISOString(), row.id);
+  const row = tok ? await auth.authToken(tok) : null;
+  if (!row) { await auth.bump(fk, 6e5); res.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"'); throw new HttpError(401, "Token fehlt, ist ungültig oder abgelaufen"); }
+  if (await auth.over("mcp:tok:" + row.id, 120, 6e4)) { res.setHeader("Retry-After", "60"); throw tooMany(); }
+  await execute("UPDATE api_tokens SET last_used=$1 WHERE id=$2", [new Date().toISOString(), row.id]);
   await handleMcp(req, res, row.userId, await readJson(req));
 }
 
@@ -155,6 +176,8 @@ async function serveStatic(res: http.ServerResponse, p: string) {
   } catch { throw new HttpError(404, "Nicht gefunden"); }
 }
 
+async function main() {
+await migrateSqliteIfPresent();
 http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -174,7 +197,12 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => console.log(`Nutritrack läuft auf Port ${PORT}`));
 
 auth.warnConfig();
-auth.regCode();                      // gibt bei leerer Datenbank den Einrichtungscode im Log aus
-auth.cleanup(); backup();
-setInterval(auth.cleanup, 3600e3).unref();
-setInterval(backup, 6 * 3600e3).unref();
+await auth.regCode();
+await auth.cleanup();
+setInterval(() => void auth.cleanup(), 3600e3).unref();
+}
+
+main().catch((error) => {
+  console.error("PostgreSQL konnte nicht initialisiert werden:", error);
+  process.exit(1);
+});

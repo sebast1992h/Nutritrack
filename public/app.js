@@ -56,7 +56,7 @@ async function authView() {
 }
 
 // ---------- Gerüst ----------
-const TABS = [["today", "Heute"], ["chart", "Verlauf"], ["goal", "Ziel"], ["connect", "Verbinden"]];
+const TABS = [["today", "Heute"], ["chart", "Verlauf"], ["goal", "Ziel"], ["audit", "Audit"], ["connect", "Verbinden"]];
 function shell() {
   $("#app").innerHTML = `<main id="view"></main><nav aria-label="Hauptnavigation">${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>`;
   $("nav").onclick = (e) => { const t = e.target.closest("[data-tab]")?.dataset.tab; if (t) show(t); };
@@ -382,8 +382,32 @@ async function viewConnect(newToken) {
   $("#lo").onclick = async () => { await api("/logout", "POST").catch(() => {}); (await caches.keys()).forEach((k) => caches.delete(k)); user = null; day = null; authView(); };
 }
 
+async function viewAudit() {
+  const { events } = await api("/audit");
+  const actorLabel = (e) => e.actor_type === "claude" ? "Claude" : e.actor_type === "system" ? "System" : "Anwender";
+  const dt = (s) => new Date(s).toLocaleString("de-DE", { day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit" });
+  $("#view").innerHTML = `<h2 style="margin-top:4px">Audit-Trail</h2>
+    ${events.length ? `<div class="card"><ul class="entries">${events.map((e) => `
+      <li style="grid-template-columns:1fr auto">
+        <div>
+          <div class="small muted">${dt(e.created_at)} · ${actorLabel(e)} · ${esc(e.actor_name)}</div>
+          <b>${esc(e.summary)}</b>
+          ${e.status === "undone" ? '<div class="muted small">Rückgängig gemacht</div>' : e.status === "conflict" ? '<div class="warnc small">Konflikt</div>' : ""}
+          <details class="small muted"><summary>Vorher / Nachher</summary><pre>${esc(JSON.stringify({before:e.before_data,after:e.after_data},null,2))}</pre></details>
+        </div>
+        ${e.status === "active" && e.action !== "undo" ? `<button class="btn alt" data-audit-undo="${e.id}" style="padding:8px 10px">Rückgängig</button>` : ""}
+      </li>`).join("")}</ul></div>` : '<div class="card"><p class="muted" style="margin:0">Noch keine Aktionen erfasst.</p></div>'}`;
+  $("#view").onclick = async (e) => {
+    const b = e.target.closest("[data-audit-undo]");
+    if (!b) return;
+    if (!confirm("Diese Aktion rückgängig machen?")) return;
+    try { await api("/audit/" + b.dataset.auditUndo + "/undo", "POST"); show("audit"); }
+    catch (er) { alert(er.message); show("audit"); }
+  };
+}
+
 addEventListener("resize", () => { if (tab === "chart" && $("#chart")) drawChart(); });
-const views = { today: viewToday, chart: viewChart, goal: viewGoal, connect: viewConnect };
+const views = { today: viewToday, chart: viewChart, goal: viewGoal, audit: viewAudit, connect: viewConnect };
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 try { user = (await api("/me")).user; } catch {}
