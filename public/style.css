@@ -3,7 +3,7 @@
   --bg:#F1FAF7;--surface:#fff;--ink:#14312D;--muted:#476560;--line:#DCE9E5;
   --accent:#0B7F70;--on-accent:#fff;--good:#0B6B5E;--warn:#9A4A07;--bad:#B3261E;
   --p:#4F7CF0;--c:#F5B83D;--f:#EE6F9D;
-  --s1:#0B7F70;--s2:#6B7B8C;--s3:#4F7CF0;--s4:#8A4FD0;--s5:#E08A00;--s6:#0E8A9B;--s10:#C2570C;
+  --s1:#0B7F70;--s2:#6B7B8C;--s3:#4F7CF0;--s4:#8A4FD0;--s5:#E08A00;--s6:#0E8A9B;--s7:#1E9BD7;--s8:#6B8E23;--s9:#D9558B;--s10:#C2570C;
   --r:22px;--sh:0 4px 18px rgba(20,49,45,.07)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -105,3 +105,14 @@ ol.steps{padding-left:20px;margin:8px 0}ol.steps li{margin:6px 0}
 .wk .stack i{display:block}
 .wk .line{position:absolute;left:0;right:0;border-top:2px dashed #9DB3AE;pointer-events:none}
 .wl{display:flex;gap:4px;margin-top:8px}.wl div{flex:1;text-align:center;font-size:.8rem;font-weight:700}
+
+/* Wasser, Prognose, Favoriten */
+.qb{display:flex;gap:4px;margin-top:8px}
+.qb button{flex:1;border:0;border-radius:10px;background:#DDF4EE;color:var(--good);font-weight:800;font-size:.75rem;min-height:32px;cursor:pointer}
+.fcdate{font-size:1.6rem;font-weight:800;line-height:1.2;margin:2px 0 6px}
+.pbar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:12px 0 6px}
+.pbar i{display:block;height:100%;background:linear-gradient(90deg,#14B8A6,#0B7F70)}
+.star{background:none;border:0;color:#B7791F;font-size:1.1rem;cursor:pointer;padding:0 4px;line-height:1}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.chipsrow{margin-top:8px}.chipsrow .chips{margin:4px 0 8px}.chipsrow .chip small{color:var(--muted);margin-left:4px}
+dialog{max-height:90vh;overflow:auto}

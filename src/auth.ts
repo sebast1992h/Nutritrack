@@ -59,7 +59,7 @@ export function findSession(token: string) {
 
 // ---------- API-Tokens (mit Ablaufdatum) ----------
 export function createToken(userId: number, name: string, days: number) {
-  const token = "bl_" + randomBytes(24).toString("base64url"), exp = Date.now() + days * 864e5;
+  const token = "nt_" + randomBytes(24).toString("base64url"), exp = Date.now() + days * 864e5;
   const r = db.prepare("INSERT INTO api_tokens(user_id,name,token_hash,expires_at) VALUES(?,?,?,?)").run(userId, name, sha(token), exp);
   return { id: Number(r.lastInsertRowid), token, expires_at: exp };
 }

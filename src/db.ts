@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS activities(
 CREATE TABLE IF NOT EXISTS weights(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   day TEXT NOT NULL, time TEXT NOT NULL, kg REAL NOT NULL, via TEXT);
+CREATE TABLE IF NOT EXISTS water(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day TEXT NOT NULL, time TEXT NOT NULL, ml REAL NOT NULL, via TEXT);
+CREATE TABLE IF NOT EXISTS favorites(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE, kcal REAL NOT NULL, protein REAL NOT NULL DEFAULT 0, carbs REAL NOT NULL DEFAULT 0,
+  fat REAL NOT NULL DEFAULT 0, fiber REAL, sugar REAL, uses INTEGER NOT NULL DEFAULT 0, last_used TEXT, UNIQUE(user_id, name));
+CREATE INDEX IF NOT EXISTS i_water ON water(user_id, day);
 CREATE INDEX IF NOT EXISTS i_meals ON meals(user_id, day);
 CREATE INDEX IF NOT EXISTS i_acts ON activities(user_id, day);
 CREATE INDEX IF NOT EXISTS i_wts ON weights(user_id, day);
@@ -42,6 +50,7 @@ CREATE INDEX IF NOT EXISTS i_wts ON weights(user_id, day);
 // Migration für Datenbanken aus Version 0.1
 const addCol = (t: string, c: string, def: string) => { if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
 addCol("sessions", "created_at", "INTEGER"); addCol("sessions", "last_seen", "INTEGER"); addCol("sessions", "ua", "TEXT"); addCol("api_tokens", "expires_at", "INTEGER");
+addCol("users", "water_goal_ml", "REAL NOT NULL DEFAULT 2500"); addCol("users", "fiber_goal_g", "REAL NOT NULL DEFAULT 30");
 db.exec("UPDATE sessions SET created_at=COALESCE(created_at,strftime('%s','now')*1000), last_seen=COALESCE(last_seen,strftime('%s','now')*1000)");
 
 // Tägliches Backup per VACUUM INTO (konsistent, auch im laufenden Betrieb). Die letzten 14 bleiben.
@@ -49,9 +58,9 @@ const BK = process.env.BACKUP_DIR ?? join(dirname(path), "backups");
 export function backup() {
   try {
     mkdirSync(BK, { recursive: true });
-    const f = join(BK, `bilanz-${new Date().toISOString().slice(0, 10)}.db`);
+    const f = join(BK, `nutritrack-${new Date().toISOString().slice(0, 10)}.db`);
     if (!existsSync(f)) db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
-    readdirSync(BK).filter((n) => n.startsWith("bilanz-")).sort().slice(0, -14).forEach((n) => rmSync(join(BK, n)));
+    readdirSync(BK).filter((n) => n.startsWith("nutritrack-")).sort().slice(0, -14).forEach((n) => rmSync(join(BK, n)));
   } catch (e) {
     console.error("backup failed", e);
   }

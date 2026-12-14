@@ -1,6 +1,6 @@
-# Bilanz
+# Nutritrack
 
-Selbst gehostete PWA für Ernährung, Aktivität und Gewicht. Eingabe per Chat über MCP (Claude.ai), Auswertung in der App: Wochenansicht mit Tagesringen, Tagesbalken und Trendkurve, Kalorienbudget, Defizit, Makros, Zielplanung und ein Diagramm mit wählbaren Kurven. Heller, freundlicher Look. Mehrbenutzerfähig mit Login.
+Selbst gehostete PWA für Ernährung, Aktivität und Gewicht. Eingabe per Chat über MCP (Claude.ai), Auswertung in der App: Wochenansicht mit Tagesringen, Tagesbalken und Trendkurve, Kalorienbudget, Defizit, Makros, Zielplanung und ein Diagramm mit wählbaren Kurven. Dazu Prognose zum Zielgewicht, Wasser, Ballaststoffe und Zucker sowie Favoriten und häufige Mahlzeiten. Heller, freundlicher Look. Mehrbenutzerfähig mit Login.
 
 ## Schnellstart
 
@@ -72,8 +72,11 @@ Zusätzlich nötig, aber nicht Teil der Software: Firewall (nur 22/80/443), SSH 
 | `log_meal` | Mehrere Lebensmittel auf einmal, mit kcal und Makros (`source`: `llm_estimate` oder `user_exact`) |
 | `log_activity` | Aktivität mit verbrannten kcal |
 | `log_weight` | Gewicht |
+| `log_water` | Wasser in ml |
+| `save_favorite`, `list_favorites`, `log_favorite`, `delete_favorite` | Favoriten mit exakten Werten speichern und per Name loggen (`portions` skaliert) |
+| `frequent_meals` | Oft gegessene Mahlzeiten, die noch keine Favoriten sind |
 | `get_day_summary` | Tagesbilanz mit allen Einträgen und IDs |
-| `get_progress` | Trend, Ø-Defizit 7 Tage, Zielplan, fehlende Profilfelder |
+| `get_progress` | Trend, Ø-Defizit 7 Tage, Prognose zum Zielgewicht, Zielplan, fehlende Profilfelder |
 | `set_goal` | Zielgewicht/-datum und Profil |
 | `update_entry` / `delete_entry` | Korrigieren und Löschen per ID |
 
@@ -84,6 +87,8 @@ Zusätzlich nötig, aber nicht Teil der Software: Firewall (nur 22/80/443), SSH 
 - Gewichtstrend: exponentiell geglättet, damit Wasserschwankungen nicht dominieren.
 - Zielplan: (Trendgewicht − Zielgewicht) × 7.700 kcal ÷ Tage bis zum Zieldatum. Das ist eine Näherung, kein medizinischer Rat. Warnungen erscheinen bei mehr als 1.000 kcal Defizit oder unter 1.200 kcal Ziel.
 - Makroziele: Protein in g pro kg, Fett in % der Kalorien, Rest Kohlenhydrate.
+- Prognose: Ø Defizit der letzten 14 abgeschlossenen Tage mit Mahlzeiten (mindestens 3), daraus Datum, an dem das Zielgewicht erreicht wird, und der Abstand zum Plan. Eine Schätzung, kein Versprechen.
+- Wasser (Ziel einstellbar, Standard 2,5 l), Ballaststoffe (Ziel 30 g) und Zucker werden pro Tag summiert. Favoriten füllen im Eingabedialog die Werte vor, häufige Mahlzeiten ergeben sich aus den letzten 90 Tagen.
 
 ## Aufbau
 
@@ -94,14 +99,36 @@ src/core.ts    Validierung, Einträge, Berechnungen (gemeinsam für API und MCP)
 src/mcp.ts     MCP-Server (Streamable HTTP, zustandslos, pro Token an einen Nutzer gebunden)
 src/index.ts   HTTP-Server: REST-API, Login, Konto, statische PWA
 src/admin.ts   Kommandozeile für Konten
+test/          Automatische Tests (node:test): Berechnungen, Rechte, Auth und echter Server
+.github/       CI-Workflow (Tests, Docker-Build) und Dependabot
 public/        PWA ohne Build-Schritt (Vanilla JS, SVG-Diagramm, Service Worker)
 ```
 
 Node führt die TypeScript-Dateien direkt aus (Type Stripping), es gibt keinen Build-Schritt. Datenbanken aus Version 0.1 werden beim Start automatisch migriert.
 
+## Tests und CI
+
+```bash
+npm ci
+npm test        # 21 Tests, braucht Node ≥ 22.18, keine zusätzlichen Pakete
+```
+
+Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.
+
+## Umzug von Version 0.3 (Bilanz)
+
+Das Volume heißt jetzt `nutritrack-data` statt `bilanz-data`. Beim ersten Start mit der neuen Compose-Datei entsteht ein leeres Volume. Willst du vorhandene Daten behalten, kopiere sie vorher (Namen mit `docker volume ls` prüfen, sie beginnen mit dem Stack-Namen):
+
+```bash
+docker compose down
+docker volume create nutritrack_nutritrack-data
+docker run --rm -v nutritrack_bilanz-data:/from -v nutritrack_nutritrack-data:/to alpine sh -c "cp -a /from/. /to/"
+docker compose up -d --build
+```
+
 ## Backups
 
-Die Datenbank liegt im Volume `bilanz-data`, tägliche Kopien in `/data/backups`. Sichere dieses Volume zusätzlich extern und verschlüsselt, zum Beispiel:
+Die Datenbank liegt im Volume `nutritrack-data`, tägliche Kopien in `/data/backups`. Sichere dieses Volume zusätzlich extern und verschlüsselt, zum Beispiel:
 
 ```bash
 docker compose cp app:/data/backups ./backups
@@ -112,6 +139,7 @@ docker compose cp app:/data/backups ./backups
 - SQLite statt Postgres, Anmeldung am MCP per Token im Header statt OAuth.
 - Kein 2FA/Passkey, keine E-Mail-Bestätigung, kein Passwort-Reset per E-Mail.
 - Kein Datenexport für Nutzer (Löschung nur per Admin-Befehl). Für Gesundheitsdaten fremder Personen (DSGVO) sind Export, Einwilligung und Datenschutzerklärung Pflicht, bevor du die App für Dritte öffnest.
+- Favoriten und häufige Mahlzeiten sind Vorlagen für einen Portionswert. Gemischte Gerichte mit unterschiedlichen Mengen musst du beim Eintragen anpassen.
 - Offline nur lesend (zuletzt geladene Daten, Tokens und Sitzungen werden nie zwischengespeichert).
 - Das Defizit des laufenden Tages wird in der Tagesansicht angezeigt, fließt aber nicht in Kurve, Wochenwerte und Durchschnitte ein, weil es erst am Tagesende aussagekräftig ist.
 - Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet.

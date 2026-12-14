@@ -16,6 +16,9 @@ const SERIES = [
   { k: "protein", l: "Protein", u: "g", d: 0, col: "--p" },
   { k: "carbs", l: "Kohlenhydrate", u: "g", d: 0, col: "--c" },
   { k: "fat", l: "Fett", u: "g", d: 0, col: "--f" },
+  { k: "water", l: "Wasser", u: "ml", d: 0, col: "--s7" },
+  { k: "fiber", l: "Ballaststoffe", u: "g", d: 0, col: "--s8" },
+  { k: "sugar", l: "Zucker", u: "g", d: 0, col: "--s9" },
 ];
 let sel = new Set(JSON.parse(localStorage.getItem("sel") || '["trend","weight","deficit"]'));
 
@@ -33,7 +36,7 @@ async function authView() {
   let reg = cfg.setup, em = "";                       // ohne Konto direkt die Einrichtung zeigen
   const draw = (msg = "") => {
     const needCode = reg && cfg.registration === "code";
-    $("#app").innerHTML = `<form class="auth" id="af"><h1>Bilanz</h1><p class="muted">${cfg.setup ? "Erstes Konto einrichten" : reg ? "Konto anlegen" : "Anmelden"}</p>
+    $("#app").innerHTML = `<form class="auth" id="af"><h1>Nutritrack</h1><p class="muted">${cfg.setup ? "Erstes Konto einrichten" : reg ? "Konto anlegen" : "Anmelden"}</p>
       <label for="em">E-Mail</label><input id="em" type="email" autocomplete="username" required value="${esc(em)}">
       <label for="pw">Passwort${reg ? " (mindestens 10 Zeichen)" : ""}</label><input id="pw" type="password" autocomplete="${reg ? "new-password" : "current-password"}" required minlength="${reg ? 10 : 1}">
       ${needCode ? `<label for="iv">${cfg.setup ? "Einrichtungscode (steht im Server-Log)" : "Einladungscode"}</label><input id="iv" autocomplete="off" required>` : ""}
@@ -80,7 +83,7 @@ async function viewToday() {
   const d = (cur = await api("/day" + (day ? `?date=${day}` : "")));
   day = d.day;
   const mon = mondayOf(day), sun = shiftDay(mon, 6), today = d.today.day;
-  const [{ rows }, { rows: tr }] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30")]);
+  const [{ rows }, { rows: tr }, fc] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30"), api("/forecast")]);
   const isToday = day === today, e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
 
   // Wochenleiste mit Donut-Ringen (Anteil am Tagesbudget)
@@ -117,16 +120,36 @@ async function viewToday() {
   const hero = bud == null
     ? `<div class="big">${fmt(e.kcal)}<span class="lbl">kcal gegessen</span></div>`
     : `<div class="big ${rem < 0 ? "over" : ""}">${fmt(Math.abs(rem))}<span class="lbl">kcal ${rem < 0 ? "drüber" : "übrig"}</span></div>`;
-  const items = [...d.meals, ...d.activities, ...d.weights].sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id);
+  const items = [...d.meals, ...d.activities, ...d.weights, ...d.waters].sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id);
   const row = (i) => {
     const tag = i.source === "llm_estimate" ? '<span class="tag">Schätzung</span>' : "";
+    const more = [i.fiber != null ? `Ballaststoffe ${fmt(i.fiber)} g` : "", i.sugar != null ? `Zucker ${fmt(i.sugar)} g` : ""].filter(Boolean);
     const [name, sub, val] = i.kind === "meal"
-      ? [i.name, `Protein ${fmt(i.protein)} g, Kohlenhydrate ${fmt(i.carbs)} g, Fett ${fmt(i.fat)} g`, `${fmt(i.kcal)} kcal`]
+      ? [i.name, `Protein ${fmt(i.protein)} g, Kohlenhydrate ${fmt(i.carbs)} g, Fett ${fmt(i.fat)} g${more.length ? ", " + more.join(", ") : ""}`, `${fmt(i.kcal)} kcal`]
       : i.kind === "activity" ? [i.name, "Training" + (i.minutes ? `, ${fmt(i.minutes)} min` : ""), `${fmt(i.kcal)} kcal`]
+      : i.kind === "water" ? ["Wasser", "", `${fmt(i.ml)} ml`]
       : ["Gewicht", "", `${fmt(i.kg, 1)} kg`];
-    return `<li><span class="muted small">${esc(i.time)}</span><div><button class="name" data-edit="${i.kind}:${i.id}">${esc(name)}</button>${tag}<div class="muted small">${esc(sub)}</div></div><span class="val">${val}</span><button class="x" data-del="${i.kind}:${i.id}" aria-label="${esc(name)} löschen">×</button></li>`;
+    return `<li><span class="muted small">${esc(i.time)}</span><div><button class="name" data-edit="${i.kind}:${i.id}">${esc(name)}</button>${tag}${i.kind === "meal" ? `<button class="star" data-fav="${i.id}" aria-pressed="${!!i.is_fav}" aria-label="${i.is_fav ? "Favorit, erneut speichern aktualisiert die Werte" : "Als Favorit speichern"}">${i.is_fav ? "★" : "☆"}</button>` : ""}<div class="muted small">${esc(sub)}</div></div><span class="val">${val}</span><button class="x" data-del="${i.kind}:${i.id}" aria-label="${esc(name)} löschen">×</button></li>`;
   };
   const M = [["Protein", "protein", "--p", "protein_g"], ["Kohlenhydrate", "carbs", "--c", "carbs_g"], ["Fett", "fat", "--f", "fat_g"]];
+  const moreTiles = `<div class="tiles">
+    <div class="tile">Wasser<b>${fmt(d.water_ml / 1000, 1)}<small> / ${fmt(d.water_goal_ml / 1000, 1)} l</small></b><span><i style="width:${Math.min(100, (d.water_ml / d.water_goal_ml) * 100)}%;background:var(--s7)"></i></span><div class="qb"><button data-water="250" aria-label="250 Milliliter Wasser hinzufügen">+250</button><button data-water="500" aria-label="500 Milliliter Wasser hinzufügen">+500</button></div></div>
+    <div class="tile">Ballaststoffe<b>${fmt(e.fiber)}<small> / ${fmt(d.fiber_goal_g)} g</small></b><span><i style="width:${Math.min(100, (e.fiber / d.fiber_goal_g) * 100)}%;background:var(--s8)"></i></span></div>
+    <div class="tile">Zucker<b>${fmt(e.sugar)}<small> g</small></b></div></div>`;
+  const fcMsg = {
+    no_goal: "Setze im Tab „Ziel“ ein Zielgewicht, dann erscheint hier die Prognose.",
+    too_little_data: `Noch zu wenig Daten: Die Prognose braucht mindestens 3 abgeschlossene Tage mit Mahlzeiten (bisher ${fc.tracked_days ?? 0}).`,
+    reached: `Zielgewicht erreicht. Dein Trend liegt bei ${fmt(fc.trend_kg, 1)} kg.`,
+    wrong_direction: `Aktuell bewegt sich dein Gewicht nicht in Richtung Ziel (Ø Defizit ${sgn(fc.avg_deficit)} kcal pro Tag).`,
+    too_slow: "Bei diesem Tempo dauert es länger als drei Jahre bis zum Ziel.",
+  }[fc.status];
+  const ahead = fc.days_ahead;
+  const fcHtml = fc.status === "ok"
+    ? `<div class="muted small">Zielgewicht ${fmt(fc.goal_kg, 1)} kg voraussichtlich am</div><div class="fcdate">${new Date(fc.projected_date + "T00:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}</div>
+      ${ahead == null ? "" : `<div class="${ahead >= 0 ? "good" : "warnc"}" style="font-weight:700">${ahead === 0 ? "Genau im Plan" : `${Math.abs(ahead)} Tage ${ahead > 0 ? "vor" : "hinter"} dem Plan`} <span class="muted small" style="font-weight:600">(Zieldatum ${dm(fc.goal_date)}${fc.goal_date.slice(0, 4)}${fc.projected_kg_at_goal_date != null ? `, dann etwa ${fmt(fc.projected_kg_at_goal_date, 1)} kg` : ""})</span></div>`}
+      ${fc.progress_pct == null ? "" : `<div class="pbar" role="img" aria-label="${fc.progress_pct} Prozent des Wegs geschafft"><i style="width:${fc.progress_pct}%"></i></div><div class="muted small">${fc.progress_pct} % geschafft: Start ${fmt(fc.start_kg, 1)} kg, Trend ${fmt(fc.trend_kg, 1)} kg, Ziel ${fmt(fc.goal_kg, 1)} kg</div>`}
+      <p class="muted small" style="margin:8px 0 0">Basis: Ø Defizit ${fmt(fc.avg_deficit)} kcal (etwa ${fmt(fc.kg_per_week, 2)} kg pro Woche) der letzten ${fc.tracked_days} abgeschlossenen Tage. Das ist eine Schätzung, kein Versprechen.</p>`
+    : `<p class="muted" style="margin:0">${fcMsg}</p>`;
   const dayName = new Date(day + "T00:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 
   $("#view").innerHTML = `
@@ -139,14 +162,16 @@ async function viewToday() {
       <div><b>${fmt(d.burned_kcal)}</b><span class="muted small">Training</span></div>
       <div><b class="${def > 0 ? "good" : def < 0 ? "warnc" : ""}">${def == null ? "–" : fmt(Math.abs(def))}</b><span class="muted small">${def != null && def < 0 ? "Überschuss" : "Defizit"}</span></div></div>
       ${isToday && def != null ? '<p class="muted small" style="margin-bottom:0">Der Tag läuft noch: Das Defizit sinkt mit jeder weiteren Mahlzeit.</p>' : ""}</section>
-    ${p.target_kcal == null ? '<div class="hint">Für Kalorienziel und Defizit braucht Bilanz Größe, Geburtsjahr, Geschlecht und ein Gewicht. Ergänze sie im Tab „Ziel“ oder sag es Claude.</div>' : ""}
+    ${p.target_kcal == null ? '<div class="hint">Für Kalorienziel und Defizit braucht Nutritrack Größe, Geburtsjahr, Geschlecht und ein Gewicht. Ergänze sie im Tab „Ziel“ oder sag es Claude.</div>' : ""}
     ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}
     <div class="tiles">${M.map(([l, k, c, t]) => `<div class="tile">${l}<b>${fmt(e[k])}<small>${p[t] ? " / " + fmt(p[t]) : ""} g</small></b><span><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></span></div>`).join("")}</div>
+    ${moreTiles}
     <h2>Diese Woche</h2>
     <div class="card"><div class="stats"><div>Ø Kalorien<b>${fmt(mean(tracked.map((r) => r.kcal)))}</b></div><div>Ø Defizit<b>${fmt(mean(rows.map((r) => r.deficit).filter((v) => v != null)))}</b></div><div>Gewichtstrend<b>${d.trend_kg == null ? "–" : fmt(d.trend_kg, 1) + " kg"}</b></div></div>${spark}
       <div class="wk" role="group" aria-label="Kalorien je Tag" style="margin-top:14px">${avgBud ? `<div class="line" style="bottom:${(avgBud / scale) * 150}px"></div>` : ""}${bars}</div>
       <div class="wl">${labels}</div>
       <p class="muted small" style="margin:10px 0 0">Zahl unter dem Tag: Defizit (+) oder Überschuss (−). Gestrichelt: Ø Tagesbudget${avgBud ? " " + fmt(avgBud) + " kcal" : ""}.</p></div>
+    <h2>Prognose</h2><div class="card">${fcHtml}</div>
     <h2>Einträge am ${dm(day)}</h2><div class="card">${items.length ? `<ul class="entries">${items.map(row).join("")}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
     <button class="fab" data-add aria-label="Eintrag hinzufügen">+</button>`;
   const map = new Map(items.map((i) => [i.kind + ":" + i.id, i]));
@@ -155,6 +180,8 @@ async function viewToday() {
     if (b.dataset.day) { day = b.dataset.day; show("today"); }
     else if (b.dataset.wk) { day = shiftDay(day, Number(b.dataset.wk)); if (day > today) day = today; show("today"); }
     else if (b.hasAttribute("data-today")) { day = null; show("today"); }
+    else if (b.dataset.water) { await api("/entries/water", "POST", { ml: Number(b.dataset.water), day }).catch((er) => alert(er.message)); show("today"); }
+    else if (b.dataset.fav) { const m = map.get("meal:" + b.dataset.fav); await api("/favorites", "POST", { name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: m.fiber ?? undefined, sugar: m.sugar ?? undefined }).catch((er) => alert(er.message)); show("today"); }
     else if (b.hasAttribute("data-add")) openForm("meal");
     else if (b.dataset.edit) openForm(b.dataset.edit.split(":")[0], map.get(b.dataset.edit));
     else if (b.dataset.del && confirm("Eintrag löschen?")) { const [k, id] = b.dataset.del.split(":"); await api(`/entries/${k}/${id}`, "DELETE").catch((er) => alert(er.message)); show("today"); }
@@ -162,18 +189,20 @@ async function viewToday() {
 }
 
 const FIELDS = {
-  meal: [["name", "Bezeichnung", "text"], ["kcal", "Kalorien (kcal)", "number"], ["protein", "Protein (g)", "number"], ["carbs", "Kohlenhydrate (g)", "number"], ["fat", "Fett (g)", "number"]],
+  meal: [["name", "Bezeichnung", "text"], ["kcal", "Kalorien (kcal)", "number"], ["protein", "Protein (g)", "number"], ["carbs", "Kohlenhydrate (g)", "number"], ["fat", "Fett (g)", "number"], ["fiber", "Ballaststoffe (g)", "number"], ["sugar", "Zucker (g)", "number"]],
   activity: [["name", "Aktivität", "text"], ["minutes", "Dauer (min)", "number"], ["kcal", "Verbrannte kcal", "number"]],
   weight: [["kg", "Gewicht (kg)", "number"]],
+  water: [["ml", "Menge (ml)", "number"]],
 };
-const KINDS = { meal: "Mahlzeit", activity: "Aktivität", weight: "Gewicht" };
+const KINDS = { meal: "Mahlzeit", activity: "Aktivität", weight: "Gewicht", water: "Wasser" };
 function openForm(kind, entry) {
   const dlg = $("#dlg");
   const draw = (k) => {
     kind = k;
     dlg.innerHTML = `<form id="ef"><h3>${entry ? "Eintrag ändern" : "Eintrag hinzufügen"}</h3>
       ${entry ? "" : `<label for="k">Art</label><select id="k">${Object.entries(KINDS).map(([v, l]) => `<option value="${v}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}
-      ${FIELDS[k].map(([n, l, t]) => `<label for="f_${n}">${l}</label><input id="f_${n}" type="${t}" ${t === "number" ? 'step="any" min="0" inputmode="decimal"' : ""} ${["name", "kcal", "kg"].includes(n) ? "required" : ""} value="${esc(entry?.[n] ?? "")}">`).join("")}
+      ${k === "meal" && !entry ? '<div id="chips" class="chipsrow"></div>' : ""}
+      <div class="fgrid">${FIELDS[k].map(([n, l, t]) => `<div${t === "text" ? ' style="grid-column:1/-1"' : ""}><label for="f_${n}">${l}</label><input id="f_${n}" type="${t}" ${t === "number" ? 'step="any" min="0" inputmode="decimal"' : ""} ${["name", "kcal", "kg", "ml"].includes(n) ? "required" : ""} value="${esc(entry?.[n] ?? "")}"></div>`).join("")}</div>
       <div class="row2"><div><label for="f_day">Datum</label><input id="f_day" type="date" value="${entry?.day ?? day}"></div>
       <div><label for="f_time">Uhrzeit</label><input id="f_time" type="time" value="${entry?.time ?? (day === cur.today.day ? cur.today.time : "12:00")}"></div></div>
       <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern</button></div></form>`;
@@ -183,11 +212,25 @@ function openForm(kind, entry) {
       e.preventDefault();
       const body = { day: $("#f_day").value, time: $("#f_time").value };
       for (const [n, , t] of FIELDS[kind]) { const v = $("#f_" + n).value; if (v !== "") body[n] = t === "number" ? Number(v) : v; }
-      if (kind !== "weight") body.source = "user_exact";
+      if (kind === "meal" || kind === "activity") body.source = "user_exact";
       try { await (entry ? api(`/entries/${kind}/${entry.id}`, "PUT", body) : api(`/entries/${kind}`, "POST", body)); dlg.close(); day = body.day; show("today"); }
       catch (er) { $(".err", dlg).textContent = er.message; }
     };
+    if (k === "meal" && !entry) loadChips();
   };
+  // Favoriten und häufige Mahlzeiten als Vorlagen: Antippen füllt das Formular, Menge und Uhrzeit lassen sich noch anpassen
+  async function loadChips() {
+    let data; try { data = await api("/favorites"); } catch { return; }
+    const box = $("#chips", dlg); if (!box || (!data.favorites.length && !data.frequent.length)) return;
+    const chip = (x, star) => `<button type="button" class="chip" data-fill='${esc(JSON.stringify(x))}'>${star ? "★ " : ""}${esc(x.name)}<small>${fmt(x.kcal)} kcal</small></button>`;
+    box.innerHTML = (data.favorites.length ? `<div class="small muted">Favoriten</div><div class="chips">${data.favorites.slice(0, 8).map((x) => chip(x, true)).join("")}</div>` : "")
+      + (data.frequent.length ? `<div class="small muted">Häufig gegessen</div><div class="chips">${data.frequent.slice(0, 6).map((x) => chip(x)).join("")}</div>` : "");
+    box.onclick = (e) => {
+      const b = e.target.closest("[data-fill]"); if (!b) return;
+      const x = JSON.parse(b.dataset.fill);
+      for (const n of ["name", "kcal", "protein", "carbs", "fat", "fiber", "sugar"]) { const el = $("#f_" + n, dlg); if (el) el.value = x[n] ?? ""; }
+    };
+  }
   draw(kind); dlg.showModal();
 }
 
@@ -249,7 +292,7 @@ function drawChart() {
 
 // ---------- Ziel ----------
 async function viewGoal(saved) {
-  const [{ user: u }, d] = await Promise.all([api("/me"), api("/day")]);
+  const [{ user: u }, d, { favorites }] = await Promise.all([api("/me"), api("/day"), api("/favorites")]);
   user = u; const p = d.plan;
   const factors = [[1.2, "Sitzend, wenig Bewegung im Alltag (1,2)"], [1.3, "Leicht aktiv im Alltag (1,3)"], [1.4, "Viel auf den Beinen (1,4)"], [1.5, "Körperlich arbeitend (1,5)"]];
   if (!factors.some(([v]) => v === u.activity_factor)) factors.push([u.activity_factor, `Eigener Wert (${fmt(u.activity_factor, 2)})`]);
@@ -261,6 +304,7 @@ async function viewGoal(saved) {
       <label for="af">Alltagsaktivität ohne Training</label><select id="af">${factors.map(([v, l]) => `<option value="${v}" ${v === u.activity_factor ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="row2">${inp("gk", "Zielgewicht (kg)", "number", u.goal_kg, 'step="any" min="30"')}${inp("gd", "Zieldatum", "date", u.goal_date)}</div>
       <div class="row2">${inp("pp", "Protein (g pro kg)", "number", u.protein_per_kg, 'step="any" min="0.5" max="4"')}${inp("fp", "Fett (% der Kalorien)", "number", u.fat_pct, 'min="10" max="60"')}</div>
+      <div class="row2">${inp("wg", "Wasserziel (ml)", "number", u.water_goal_ml, 'min="500" max="10000" step="50"')}${inp("fg", "Ballaststoffziel (g)", "number", u.fiber_goal_g, 'min="5" max="100"')}</div>
       ${inp("tz", "Zeitzone", "text", u.tz)}
       <div class="err" role="alert">${saved ? '<span class="good">Gespeichert.</span>' : ""}</div><button class="btn">Speichern</button></form>
     <h2>Dein Plan</h2><div class="card">${p.target_kcal == null ? '<p class="muted" style="margin:0">Sobald Profil und ein Gewicht vorhanden sind, erscheint hier der Plan.</p>' : `
@@ -268,12 +312,14 @@ async function viewGoal(saved) {
       <p>${u.goal_kg == null || !u.goal_date ? "Ohne Zielgewicht und Zieldatum entspricht das dem Erhaltungsbedarf." : p.days_left > 0 ? `Nötiges Defizit: <b>${fmt(p.required_deficit_kcal)} kcal</b> pro Tag, etwa ${fmt(p.kg_per_week, 2)} kg pro Woche, noch ${fmt(p.days_left)} Tage.` : "Das Zieldatum ist erreicht oder vorbei."}</p>
       <p>Protein ${fmt(p.protein_g)} g, Kohlenhydrate ${fmt(p.carbs_g)} g, Fett ${fmt(p.fat_g)} g pro Tag.</p>
       ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}`}
-      <p class="muted small" style="margin-bottom:0">Rechenbasis: Grundumsatz nach Mifflin-St Jeor × Alltagsfaktor, 7.700 kcal entsprechen etwa 1 kg Körpergewicht (grobe Näherung). Das ist keine medizinische Beratung.</p></div>`;
+      <p class="muted small" style="margin-bottom:0">Rechenbasis: Grundumsatz nach Mifflin-St Jeor × Alltagsfaktor, 7.700 kcal entsprechen etwa 1 kg Körpergewicht (grobe Näherung). Das ist keine medizinische Beratung.</p></div>
+    <h2>Favoriten</h2><div class="card">${favorites.length ? `<ul class="entries">${favorites.map((f) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(f.name)}</b><div class="muted small">${fmt(f.kcal)} kcal, Protein ${fmt(f.protein)} g, Kohlenhydrate ${fmt(f.carbs)} g, Fett ${fmt(f.fat)} g, ${f.uses}× genutzt</div></div><button class="x" data-fdel="${f.id}" aria-label="${esc(f.name)} löschen">×</button></li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Noch keine Favoriten. Tippe in der Tagesansicht auf den Stern bei einer Mahlzeit oder sag Claude: „Speichere das als Favorit.“</p>'}</div>`;
+  $("#view").onclick = async (e) => { const b = e.target.closest("[data-fdel]"); if (b && confirm("Favorit löschen?")) { await api("/favorites/" + b.dataset.fdel, "DELETE"); show("goal"); } };
   $("#gf").onsubmit = async (e) => {
     e.preventDefault();
     const num = (id) => ($("#" + id).value === "" ? undefined : Number($("#" + id).value));
     try {
-      await api("/profile", "PUT", { sex: $("#sex").value || undefined, height_cm: num("h"), birth_year: num("by"), activity_factor: num("af"), goal_kg: num("gk") ?? null, goal_date: $("#gd").value || null, protein_per_kg: num("pp"), fat_pct: num("fp"), tz: $("#tz").value || undefined });
+      await api("/profile", "PUT", { sex: $("#sex").value || undefined, height_cm: num("h"), birth_year: num("by"), activity_factor: num("af"), goal_kg: num("gk") ?? null, goal_date: $("#gd").value || null, protein_per_kg: num("pp"), fat_pct: num("fp"), tz: $("#tz").value || undefined, water_goal_ml: num("wg"), fiber_goal_g: num("fg") });
       show("goal", true);
     } catch (er) { $(".err").textContent = er.message; }
   };

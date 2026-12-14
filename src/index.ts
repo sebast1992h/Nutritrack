@@ -119,6 +119,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (m === "PUT" && mm[2]) return send(res, 200, core.updateEntry(u, kind, id, await readJson(req)));
     if (m === "DELETE" && mm[2]) return send(res, 200, core.deleteEntry(u, kind, id));
   }
+  if (p === "/api/forecast" && m === "GET") return send(res, 200, core.forecast(u));
+  if (p === "/api/favorites" && m === "GET") return send(res, 200, { favorites: core.listFavorites(u), frequent: core.frequentMeals(u) });
+  if (p === "/api/favorites" && m === "POST") return send(res, 201, core.saveFavorite(u, await readJson(req)));
+  if ((mm = p.match(/^\/api\/favorites\/(\d+)$/)) && m === "DELETE") return send(res, 200, core.deleteFavorite(u, Number(mm[1])));
   if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: db.prepare("SELECT id,name,last_used,created_at,expires_at FROM api_tokens WHERE user_id=? ORDER BY id").all(u.id) });
   if (p === "/api/tokens" && m === "POST") {
     const b = z.object({ name: z.string().min(1).max(60), days: z.number().int().min(1).max(365).default(90) }).parse(await readJson(req));
@@ -167,7 +171,7 @@ http.createServer(async (req, res) => {
     if (e instanceof z.ZodError) return send(res, 400, { error: e.issues.map((i) => `${i.path.join(".") || "Eingabe"}: ${i.message}`).join("; ") });
     console.error(e); send(res, 500, { error: "Interner Fehler" });
   }
-}).listen(PORT, () => console.log(`Bilanz läuft auf Port ${PORT}`));
+}).listen(PORT, () => console.log(`Nutritrack läuft auf Port ${PORT}`));
 
 auth.warnConfig();
 auth.regCode();                      // gibt bei leerer Datenbank den Einrichtungscode im Log aus
