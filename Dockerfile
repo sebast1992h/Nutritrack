@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:26-slim
 ENV NODE_ENV=production DB_PATH=/data/app.db
 WORKDIR /app
 COPY package.json package-lock.json ./
