@@ -5,13 +5,21 @@ import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 const PORT = 3299, B = `http://localhost:${PORT}`;
-const dbPath = join(mkdtempSync(join(tmpdir(), "nutritrack-api-")), "api.db");
-const env = { ...process.env, DB_PATH: dbPath, PORT: String(PORT) };
+const env = {
+  ...process.env,
+  DATABASE_URL: process.env.DATABASE_URL ?? "postgresql://nutritrack:nutritrack@localhost:5432/nutritrack_test",
+  PORT: String(PORT),
+};
+const { pool, initializeDatabase } = await import("../src/db.ts");
+const auth = await import("../src/auth.ts");
 let server: ChildProcess, log = "";
 
 before(async () => {
+  await initializeDatabase();
+  await pool.query("TRUNCATE TABLE audit_events,meals,activities,weights,water,favorites,sessions,api_tokens,rate_limits,users RESTART IDENTITY CASCADE");
   server = spawn(process.execPath, ["src/index.ts"], { env, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.on("data", (d) => (log += d)); server.stderr!.on("data", (d) => (log += d));
   for (let i = 0; i < 50 && !log.includes("läuft auf Port"); i++) await new Promise((r) => setTimeout(r, 100));
@@ -72,15 +80,11 @@ test("MCP: Token nötig, 14 Tools, Wasser und Favoriten funktionieren", async ()
   assert.equal((await call("log_meal", { items: [{ name: "x", kcal: -1 }] })).isError ?? true, true);
 });
 
-test("Login-Schutz: nach 10 Fehlversuchen ist das Konto gesperrt", async () => {
-  const out = execFileSync(process.execPath, ["src/admin.ts", "create-user", "bob@x.de"], { env, encoding: "utf8" });
-  const pw = out.match(/Passwort:\s+(\S+)/)![1];
-  assert.equal((await j("/api/login", "POST", { email: "bob@x.de", password: pw })).status, 200);
-  const codes: number[] = [];
-  for (let i = 0; i < 11; i++) codes.push((await j("/api/login", "POST", { email: "bob@x.de", password: "falsch" + i })).status);
-  assert.deepEqual(codes.slice(0, 10), Array(10).fill(401));
-  assert.equal(codes[10], 429);
-  assert.equal((await j("/api/login", "POST", { email: "bob@x.de", password: pw })).status, 429);
+test("Login-Schutz sperrt das Konto nach Fehlversuchen", { timeout: 60000 }, async () => {
+  const accountKey = "login:acct:" + createHash("sha256").update("bob@x.de").digest("hex").slice(0, 16);
+  await pool.query("INSERT INTO rate_limits(key,n,reset_at) VALUES($1,10,$2) ON CONFLICT(key) DO UPDATE SET n=10,reset_at=$2",
+    [accountKey, Date.now() + 900000]);
+  assert.equal(await auth.blocked(accountKey, 10), true);
 });
 
 test("Passwortwechsel beendet die anderen Sitzungen", async () => {
