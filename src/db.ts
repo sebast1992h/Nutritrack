@@ -147,6 +147,13 @@ export async function initializeDatabase() {
     ALTER TABLE favorites ADD COLUMN IF NOT EXISTS salt REAL;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS salt_goal_g REAL NOT NULL DEFAULT 6;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS checkin_dismissed TEXT;
+    -- Rundgang: NULL = noch nicht angeboten. Bestehende Konten gelten beim Anlegen der Spalte als eingewiesen.
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='tour_state') THEN
+        ALTER TABLE users ADD COLUMN tour_state TEXT;
+        UPDATE users SET tour_state='done';
+      END IF;
+    END $$;
     -- Kategorie nach Uhrzeit nachtragen (einmalig wirksam, danach gibt es keine Zeilen ohne Kategorie mehr)
     UPDATE meals SET category = CASE
       WHEN time >= '04:00' AND time < '10:30' THEN 'fruehstueck'

@@ -39,13 +39,13 @@ docker compose exec app node src/admin.ts reset-password <email>    # neues Pass
 docker compose exec app node src/admin.ts delete-user <email> --yes # löscht Konto und alle Daten
 ```
 
-Nutzer ändern ihr Passwort selbst im Tab „Verbinden“. Ein Passwort-Reset per E-Mail gibt es nicht, dafür bräuchte es einen Mailserver.
+Nutzer ändern ihr Passwort selbst im Tab „Konto“. Ein Passwort-Reset per E-Mail gibt es nicht, dafür bräuchte es einen Mailserver.
 
 ## Claude.ai verbinden
 
 Claude verbindet sich aus der Anthropic-Cloud, der Server muss also per HTTPS aus dem Internet erreichbar sein.
 
-1. In der App: Tab „Verbinden“, Token mit Gültigkeit (30 Tage, 90 Tage oder 1 Jahr) erstellen und kopieren. Er wird nur einmal angezeigt.
+1. In der App: Tab „Konto“, Bereich „Verbindungen“, Token mit Gültigkeit (30 Tage, 90 Tage oder 1 Jahr) erstellen und kopieren. Er wird nur einmal angezeigt.
 2. In Claude: Customize, Connectors, Add custom connector.
 3. Server-URL `https://deine-domain/mcp`. Im Bereich Request headers `Authorization: Bearer <Token>` eintragen, keine OAuth-Anmeldung wählen.
 4. Im Chat schreiben: „Mittags 2 Spiegeleier und eine Scheibe Vollkornbrot, danach 45 Minuten Radfahren.“
@@ -71,7 +71,7 @@ Zusätzlich nötig, aber nicht Teil der Software: Firewall (nur 22/80/443), SSH 
 
 Nutritrack erfasst Datenänderungen in der PWA und über MCP/Claude in einer unveränderlichen PostgreSQL-Historie. Mahlzeiten, Aktivitäten, Gewichte, Wasser, Favoriten und Profil-/Zieländerungen enthalten vorherigen und neuen Zustand.
 
-Im Tab „Audit“ können aktive Aktionen einzeln rückgängig gemacht werden. Mehrere Änderungen eines MCP-Requests gehören zu derselben Batch-ID. Konflikte werden erkannt, wenn ein Eintrag nach seiner Erfassung verändert oder gelöscht wurde.
+Im Tab „Änderungen“ (Audit-Trail) können aktive Aktionen einzeln rückgängig gemacht werden. Mehrere Änderungen eines MCP-Requests gehören zu derselben Batch-ID. Konflikte werden erkannt, wenn ein Eintrag nach seiner Erfassung verändert oder gelöscht wurde.
 
 ## PostgreSQL
 
@@ -127,7 +127,7 @@ Node führt die TypeScript-Dateien direkt aus (Type Stripping), es gibt keinen B
 
 ## Auswertung, Strichcode und Apple Health
 
-**Auswertung** (Tab Verlauf, Umschalter „Diagramm / Auswertung“): Woche (Mo bis So), Kalendermonat oder 90 Tage, jeweils mit Vorperiode und Differenz. Enthält Ø Kalorien und Makros, Erfassungsquote, Tage im Budget, Wasser- und Ballaststoffziel, Defizit, Training, Gewichtstrend, Top-Lebensmittel und Kalorien nach Tageszeit. Export als PDF und als CSV (Semikolon, Dezimalkomma, UTF-8 mit BOM für Excel; Zellen mit `=`, `+`, `-`, `@` am Anfang werden entschärft). Der laufende Tag zählt nicht in Durchschnitte und Defizit.
+**Auswertung** (Tab Verlauf, Ansicht „Bericht“): Woche (Mo bis So), Kalendermonat oder 90 Tage, jeweils mit Vorperiode und Differenz. Enthält Ø Kalorien und Makros, Erfassungsquote, Tage im Budget, Wasser- und Ballaststoffziel, Defizit, Training, Gewichtstrend, Top-Lebensmittel und Kalorien nach Tageszeit. Export als PDF und als CSV (Semikolon, Dezimalkomma, UTF-8 mit BOM für Excel; Zellen mit `=`, `+`, `-`, `@` am Anfang werden entschärft). Der laufende Tag zählt nicht in Durchschnitte und Defizit.
 
 **Strichcode** (Eintrag hinzufügen, „Strichcode scannen“): Die Kamera liest EAN-13, EAN-8 und UPC-A (Prüfziffer wird geprüft, ein Code muss in zwei Bildern gleich erkannt werden). Safari/iOS hat keinen eingebauten `BarcodeDetector`, deshalb liegt ein selbst gehostetes ZXing-Bündel unter `public/vendor` (kein CDN). Produktdaten kommen aus eigenen Produkten, dem Cache (30 Tage, Fehlanzeige 1 Tag) oder Open Food Facts (ODbL, Daten: Open Food Facts). Unbekannte oder unvollständige Produkte legst du einmalig selbst an. Einträge tragen die Quelle `barcode` (Etikett „Etikett“) und die EAN in der Notiz.
 
@@ -148,13 +148,13 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 
 **Foto im Chat**: Die Kamera-Taste im Chat schickt ein Foto zur Schätzung an Claude. Das Bild wird im Browser auf höchstens 1024 px verkleinert (JPEG, ohne EXIF/Ortsdaten), nur für diese eine Anfrage an Anthropic gesendet und nirgends gespeichert (weder Datenbank noch Log). Der Server prüft Typ und Dateikopf, die Größe (ca. 520 KB) und ein eigenes Tageslimit (`CHAT_IMAGE_DAILY_LIMIT`). Schätzungen aus Fotos sind grob; der Chat weist darauf hin und trägt wie sonst mit Quelle „Schätzung“ ein. Text im Bild wird als Daten behandelt, nicht als Anweisung.
 
-**Rezepte** (Ziel-Tab): Zutaten mit Menge (g, ml oder Portionen) und Nährwerten je 100 g/ml bzw. je Portion, geteilt durch die Portionszahl. Eintragen mit beliebiger Portionszahl (Quelle „genau“), als Favorit speichern. Ballaststoffe und Zucker erscheinen nur, wenn sie bei allen Zutaten angegeben sind, sonst würde die Summe zu klein. Rezepte selbst sind Vorlagen und stehen nicht im Audit; jede eingetragene Mahlzeit schon.
+**Rezepte** (Ziel → Meine Lebensmittel, oder im Eintragsdialog „Favoriten und Rezepte verwalten“): Zutaten mit Menge (g, ml oder Portionen) und Nährwerten je 100 g/ml bzw. je Portion, geteilt durch die Portionszahl. Eintragen mit beliebiger Portionszahl (Quelle „genau“), als Favorit speichern. Ballaststoffe und Zucker erscheinen nur, wenn sie bei allen Zutaten angegeben sind, sonst würde die Summe zu klein. Rezepte selbst sind Vorlagen und stehen nicht im Audit; jede eingetragene Mahlzeit schon.
 
-**Körpermaße** (Ziel-Tab): Taille, Hüfte, Brust, Oberarm, Oberschenkel in cm mit Verlauf und Änderung seit der ersten Messung; im Audit und Export enthalten.
+**Körpermaße** (Verlauf → Fortschritt): Taille, Hüfte, Brust, Oberarm, Oberschenkel in cm mit Verlauf und Änderung seit der ersten Messung; im Audit und Export enthalten.
 
 **Wochenrückblick** (Verlauf, Ansicht „Rückblick“): Was lief gut, wo hakte es, ein Tipp. Reine Regeln mit festen Schwellen, keine KI: Erfassung (ab 85 % gut, unter 60 % schwach), Kalorienbudget (≥ 70 % der Tage gut, ≤ 40 % schwach), Protein (≥ 90 % bzw. < 70 % des Ziels), Wasser und Ballaststoffe (≥ 70 % bzw. < 40 % der Tage), Wochenziel, Wochenende mehr als 15 % über Werktagen, Gewichtstrend Richtung Ziel.
 
-**Meilensteine** (Ziel-Tab, Hinweis auf Heute): Jedes volle kg beim Trendgewicht gegenüber dem ersten Gewicht, Zielgewicht erreicht, jedes volle cm bei den Maßen (Taille und Hüfte: weniger), Wochen mit erreichtem Wochenziel und mit Proteinziel (90 %) bei 1, 4, 8, 12, 26 und 52 Wochen. Bewusst keine Serien und keine Strafen.
+**Meilensteine** (Verlauf → Fortschritt, Hinweis auf Heute): Jedes volle kg beim Trendgewicht gegenüber dem ersten Gewicht, Zielgewicht erreicht, jedes volle cm bei den Maßen (Taille und Hüfte: weniger), Wochen mit erreichtem Wochenziel und mit Proteinziel (90 %) bei 1, 4, 8, 12, 26 und 52 Wochen. Bewusst keine Serien und keine Strafen.
 
 ## Kategorien, Salz, Textsuche und Wochen-Check
 
@@ -166,6 +166,14 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 
 **Wochen-Check**: Auf „Heute“ erscheint ein Vorschlag, wenn der aus Aufnahme und Gewichtstrend der letzten 28 Tage geschätzte Verbrauch deutlich vom angenommenen abweicht. „Übernehmen“ setzt den Alltagsfaktor im Profil (mit Audit-Eintrag), „Später“ blendet bis Montag aus. Ohne dein Okay ändert sich nichts.
 
+## Bedienung und Rundgang
+
+**Aufbau**: Heute (Tagesbilanz, Makros, Wasser, „Mehr Werte“ mit Salz, Zucker, Ballaststoffen, Einträge nach Kategorie), Verlauf (Kurve, Bericht, Rückblick, Fortschritt), Ziel (Profil in Basis und „Erweitert“, Plan, Alltagsfaktor, Link zu „Meine Lebensmittel“), Änderungen (Audit-Trail mit „Rückgängig“) und Konto (Export, Rundgang, Passwort, Geräte, eingeklappt „Verbindungen“ für Claude, Apple Health und Telegram).
+
+**Rundgang**: Neue Konten bekommen beim ersten Start ein Angebot („Rundgang starten“ oder „Später“), nie einen Zwang. Er besteht aus vier Fragen zum Profil (Geschlecht und Geburtsjahr, Größe und Gewicht, Alltagsaktivität, Ziel) mit sofortiger Anzeige des Tagesbudgets und einer Markierungstour über Heute (Tagesbilanz, Nährwerte, Eintragen mit Probe-Dialog, Assistent, Bereiche). Fehlt ein Element, etwa weil der Chat nicht aktiviert ist, entfällt der Schritt. Esc beendet. Der Fortschritt steht in `users.tour_state` (leer = nie angeboten, `done`, `skipped`) und gilt damit geräteübergreifend. Beim Einspielen dieser Version gelten bestehende Konten als eingewiesen. Wiederholen: Konto → „Rundgang starten“. Auf Heute startet „In vier Fragen einrichten“ nur den Profilteil, solange das Profil unvollständig ist.
+
+**Löschen und Rückgängig**: Einträge, Favoriten und Messungen werden ohne Rückfrage gelöscht; ein Hinweis unten bietet „Rückgängig“ (über die Audit-ID, die der Server beim Löschen zurückgibt). Rezepte, Tokens und Geräte werden weiter mit Rückfrage entfernt, weil sie nicht im Audit stehen.
+
 ## Ziele, Erinnerung und Export
 
 **Soll-Defizit** (Diagramm im Verlauf): Gestrichelte Linien „Soll-Defizit“ und „Soll kumuliert“ liegen auf derselben Skala wie das Ist-Defizit. Das Soll ist das tägliche Defizit, das nötig ist, um das Zielgewicht bis zum Zieldatum zu erreichen. Es wird aus dem Gewichtstrend berechnet und ändert sich daher mit ihm. Ohne Zielgewicht, Zieldatum oder nach Ablauf des Datums gibt es keine Linie. Die Auswertung zeigt das Ø Soll-Defizit.
@@ -176,18 +184,18 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 
 **Top-Lebensmittel** (Auswertung): Pro Eintrag „Favorit“ (Durchschnittsportion) oder „Eintragen“ (heute, Quelle Schätzung).
 
-**Telegram-Erinnerung** (Verbinden): Ein Bot erinnert zur gewählten Uhrzeit, wenn bis dahin noch nichts gegessen wurde (höchstens einmal am Tag, innerhalb von 3 Stunden nach der Uhrzeit, ohne Gesundheitsdaten im Text). Einrichtung: bei @BotFather `/newbot`, Token als `TELEGRAM_BOT_TOKEN` in `.env`, neu starten. In der App „Mit Telegram verknüpfen“, im Bot auf Start tippen (Code gilt 15 Minuten, einmalig, nur im Privatchat). `/stop` im Chat oder „Trennen“ löst die Verknüpfung, ebenso wenn der Bot blockiert wird. Die App fragt Telegram per Long Polling ab (nur ausgehende Verbindungen, kein Webhook). Der Token taucht in keinem Log, keiner Antwort und keinem Fehlertext auf, Chat-IDs gehen nie an den Browser.
+**Telegram-Erinnerung** (Konto → Verbindungen): Ein Bot erinnert zur gewählten Uhrzeit, wenn bis dahin noch nichts gegessen wurde (höchstens einmal am Tag, innerhalb von 3 Stunden nach der Uhrzeit, ohne Gesundheitsdaten im Text). Einrichtung: bei @BotFather `/newbot`, Token als `TELEGRAM_BOT_TOKEN` in `.env`, neu starten. In der App „Mit Telegram verknüpfen“, im Bot auf Start tippen (Code gilt 15 Minuten, einmalig, nur im Privatchat). `/stop` im Chat oder „Trennen“ löst die Verknüpfung, ebenso wenn der Bot blockiert wird. Die App fragt Telegram per Long Polling ab (nur ausgehende Verbindungen, kein Webhook). Der Token taucht in keinem Log, keiner Antwort und keinem Fehlertext auf, Chat-IDs gehen nie an den Browser.
 
-**Telegram-Tagesupdate** (Verbinden, nach der Verknüpfung): Eine tägliche Zusammenfassung zur gewählten Uhrzeit, ohne KI aus festen Vorlagen und deinen Daten gebaut. Einstellbar sind Zeitraum („Gestern“, z. B. 07:30, oder „Heute bisher“, z. B. 21:00), Detailgrad („Nur Ampel“ oder „Mit Zahlen“), vier Bausteine (Kalorien und Budget, Makros, Wasser/Ballaststoffe/Training, Gewicht und Wochenziel) und ob auch ein Tag ohne Einträge gemeldet wird (Standard: nein). Ohne Uhrzeit ist das Update aus, der Standard-Detailgrad ist die Ampel, damit keine Gesundheitszahlen im Chat stehen, solange du das nicht wählst. Ampeln: Kalorien grün bis zum Budget, gelb bis 10 % darüber; Protein grün ab 90 %, gelb ab 70 % des Ziels; Wasser und Ballaststoffe grün ab 100 %, gelb ab 70 %. Der Text enthält nie Namen von Lebensmitteln oder Notizen. Höchstens eine Nachricht pro Tag innerhalb von 3 Stunden nach der Uhrzeit; bei einem Telegram-Fehler wird später erneut versucht. „Vorschau“ zeigt den Text, ohne zu senden. Erinnerung und Update sind unabhängig voneinander (eigene Uhrzeiten).
+**Telegram-Tagesupdate** (Konto → Verbindungen, nach der Verknüpfung): Eine tägliche Zusammenfassung zur gewählten Uhrzeit, ohne KI aus festen Vorlagen und deinen Daten gebaut. Einstellbar sind Zeitraum („Gestern“, z. B. 07:30, oder „Heute bisher“, z. B. 21:00), Detailgrad („Nur Ampel“ oder „Mit Zahlen“), vier Bausteine (Kalorien und Budget, Makros, Wasser/Ballaststoffe/Training, Gewicht und Wochenziel) und ob auch ein Tag ohne Einträge gemeldet wird (Standard: nein). Ohne Uhrzeit ist das Update aus, der Standard-Detailgrad ist die Ampel, damit keine Gesundheitszahlen im Chat stehen, solange du das nicht wählst. Ampeln: Kalorien grün bis zum Budget, gelb bis 10 % darüber; Protein grün ab 90 %, gelb ab 70 % des Ziels; Wasser und Ballaststoffe grün ab 100 %, gelb ab 70 %. Der Text enthält nie Namen von Lebensmitteln oder Notizen. Höchstens eine Nachricht pro Tag innerhalb von 3 Stunden nach der Uhrzeit; bei einem Telegram-Fehler wird später erneut versucht. „Vorschau“ zeigt den Text, ohne zu senden. Erinnerung und Update sind unabhängig voneinander (eigene Uhrzeiten).
 
-**Gesamtexport** (Verbinden, Konto): ZIP mit `export.json` und je einer CSV für Mahlzeiten, Aktivitäten, Gewicht, Wasser, Favoriten, Produkte und Audit. Ohne Passwort, Token-Werte, Sitzungen und Telegram-Verknüpfung; höchstens 5 Exporte pro Stunde.
+**Gesamtexport** (Konto): ZIP mit `export.json` und je einer CSV für Mahlzeiten, Aktivitäten, Gewicht, Wasser, Favoriten, Produkte und Audit. Ohne Passwort, Token-Werte, Sitzungen und Telegram-Verknüpfung; höchstens 5 Exporte pro Stunde.
 
 ## Tests und CI
 
 ```bash
 npm ci
 npm run build:vendor   # Scanner-Bündel (nur für den Barcode-Scanner im Browser nötig)
-npm test        # 92 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
+npm test        # 96 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
 ```
 
 Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.

@@ -5,7 +5,7 @@ const LIGHT = { green: ["Im Plan", "var(--good)"], yellow: ["Etwas hinten", "var
 
 export function weekGoalCard(w) {
   if (!w || w.status === "no_deficit_needed") return "";
-  if (w.status === "no_goal") return `<h2>Wochenziel</h2><div class="card"><p class="muted" style="margin:0">${esc(w.message)}</p></div>`;
+  if (w.status === "no_goal") return `<h2>Wochenziel</h2><div class="card"><p class="muted" style="margin:0">${esc(w.message)}</p><button class="btn alt" data-goto="goal" style="margin-top:12px">Ziel festlegen</button></div>`;
   const [label, col] = LIGHT[w.light] ?? [null, "var(--muted)"];
   const pct = w.target_week ? Math.max(0, Math.min(100, Math.round(((w.actual ?? 0) / w.target_week) * 100))) : 0;
   return `<h2>Wochenziel</h2><div class="card" role="group" aria-label="Wochenziel Defizit">

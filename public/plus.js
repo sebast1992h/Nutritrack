@@ -1,29 +1,32 @@
-// Ziel-Tab: Meilensteine, Körpermaße, Rezepte.
+// Verlauf → Fortschritt (Meilensteine, Körpermaße) und „Meine Lebensmittel“ (Favoriten, Rezepte).
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const dmy = (d) => d.slice(8) + "." + d.slice(5, 7) + "." + d.slice(2, 4);
 const $ = (s, r = document) => r.querySelector(s);
 const MS_ICON = { weight: "⚖️", measure: "📏", week_goal: "🎯", protein: "💪" };
 
-export async function renderPlus(box, api, ctx) {
-  const [ms, me, rc, fav] = await Promise.all([api("/milestones").catch(() => null), api("/measures").catch(() => null), api("/recipes").catch(() => null), api("/favorites").catch(() => ({ favorites: [] }))]);
-  box.innerHTML = milestonesCard(ms) + measuresCard(me) + recipesCard(rc);
+export async function renderPlus(box, api, ctx, part = "progress") {
+  const again = () => renderPlus(box, api, ctx, part);
+  const foods = part === "foods";
+  const [ms, me, rc, fav] = await Promise.all([foods ? null : api("/milestones").catch(() => null), foods ? null : api("/measures").catch(() => null), foods ? api("/recipes").catch(() => null) : null, foods ? api("/favorites").catch(() => ({ favorites: [] })) : { favorites: [] }]);
+  box.innerHTML = foods ? favoritesCard(fav.favorites) + recipesCard(rc) : milestonesCard(ms) + measuresCard(me);
   box.onclick = async (e) => {
     const b = e.target.closest("button"); if (!b) return;
     try {
       if (b.dataset.msAll) { box.querySelector("#ms-more").hidden = false; b.hidden = true; }
-      else if (b.dataset.mdel && confirm("Messung löschen?")) { await api(`/entries/measure/${b.dataset.mdel}`, "DELETE"); renderPlus(box, api, ctx); }
-      else if (b.dataset.rnew != null) openRecipe(api, fav.favorites, null, () => renderPlus(box, api, ctx));
-      else if (b.dataset.redit) openRecipe(api, fav.favorites, rc.recipes.find((r) => r.id === Number(b.dataset.redit)), () => renderPlus(box, api, ctx));
+      else if (b.dataset.mdel) { const r = await api(`/entries/measure/${b.dataset.mdel}`, "DELETE"); ctx.toast("Messung gelöscht", { audit: r.audit_id }); again(); }
+      else if (b.dataset.fdel) { const r = await api("/favorites/" + b.dataset.fdel, "DELETE"); ctx.toast("Favorit gelöscht", { audit: r.audit_id }); again(); }
+      else if (b.dataset.rnew != null) openRecipe(api, fav.favorites, null, again);
+      else if (b.dataset.redit) openRecipe(api, fav.favorites, rc.recipes.find((r) => r.id === Number(b.dataset.redit)), again);
       else if (b.dataset.rlog) openLog(api, rc.recipes.find((r) => r.id === Number(b.dataset.rlog)), ctx);
       else if (b.dataset.rfav) { await api(`/recipes/${b.dataset.rfav}/favorite`, "POST", {}); b.textContent = "★ Gespeichert"; b.disabled = true; }
-      else if (b.dataset.rdel && confirm("Rezept löschen? Bereits eingetragene Mahlzeiten bleiben bestehen.")) { await api(`/recipes/${b.dataset.rdel}`, "DELETE"); renderPlus(box, api, ctx); }
+      else if (b.dataset.rdel && confirm("Rezept löschen? Das lässt sich nicht rückgängig machen. Bereits eingetragene Mahlzeiten bleiben bestehen.")) { await api(`/recipes/${b.dataset.rdel}`, "DELETE"); again(); }
     } catch (er) { alert(er.message); }
   };
   box.onsubmit = async (e) => {
     if (e.target.id !== "mf") return; e.preventDefault();
     const f = e.target, cm = Number(f.cm.value.replace(",", "."));
-    try { await api("/entries/measure", "POST", { site: f.site.value, cm, day: f.day.value || undefined }); renderPlus(box, api, ctx); }
+    try { await api("/entries/measure", "POST", { site: f.site.value, cm, day: f.day.value || undefined }); again(); }
     catch (er) { $(".err", f).textContent = er.message; }
   };
 }
@@ -45,7 +48,7 @@ function spark(h) {
 function measuresCard(me) {
   if (!me) return "";
   const today = new Date().toISOString().slice(0, 10);
-  const rows = me.sites.filter((s) => s.last).map((s) => `<li style="grid-template-columns:1fr auto auto"><div><b>${esc(s.label)}</b><div class="muted small">${fmt(s.last.cm, 1)} cm am ${dmy(s.last.day)}${s.change_since_first != null ? `, seit Beginn ${s.change_since_first > 0 ? "+" : s.change_since_first < 0 ? "−" : ""}${fmt(Math.abs(s.change_since_first), 1)} cm` : ""}</div></div>${spark(s.history)}<button class="x" data-mdel="${s.last.id}" aria-label="Letzte Messung ${esc(s.label)} löschen">×</button></li>`).join("");
+  const rows = me.sites.filter((s) => s.last).map((s) => `<li style="grid-template-columns:1fr auto 44px"><div><b>${esc(s.label)}</b><div class="muted small">${fmt(s.last.cm, 1)} cm am ${dmy(s.last.day)}${s.change_since_first != null ? `, seit Beginn ${s.change_since_first > 0 ? "+" : s.change_since_first < 0 ? "−" : ""}${fmt(Math.abs(s.change_since_first), 1)} cm` : ""}</div></div>${spark(s.history)}<button class="x" data-mdel="${s.last.id}" aria-label="Letzte Messung ${esc(s.label)} löschen">×</button></li>`).join("");
   return `<h2>Körpermaße</h2><div class="card">${rows ? `<ul class="entries">${rows}</ul>` : '<p class="muted" style="margin:0 0 8px">Maße ergänzen das Gewicht: Sie zeigen Fortschritt, auch wenn die Waage stockt.</p>'}
     <form id="mf" style="margin-top:10px"><div class="row2"><div><label for="ms">Stelle</label><select id="ms" name="site">${me.sites.map((s) => `<option value="${s.site}">${esc(s.label)}</option>`).join("")}</select></div>
     <div><label for="mc">Umfang (cm)</label><input id="mc" name="cm" type="text" inputmode="decimal" required></div></div>
@@ -54,12 +57,16 @@ function measuresCard(me) {
     <p class="muted small" style="margin-bottom:0">Immer gleich messen: morgens, entspannt, am Bauchnabel bzw. an der dicksten Stelle. Die Löschen-Taste entfernt die jeweils letzte Messung.</p></div>`;
 }
 
+function favoritesCard(list) {
+  return `<h2>Favoriten</h2><div class="card">${list.length ? `<ul class="entries">${list.map((f) => `<li style="grid-template-columns:1fr 44px"><div><b>${esc(f.name)}</b><div class="muted small">${fmt(f.kcal)} kcal, Protein ${fmt(f.protein)} g, Kohlenhydrate ${fmt(f.carbs)} g, Fett ${fmt(f.fat)} g, ${f.uses}× genutzt</div></div><button class="x" data-fdel="${f.id}" aria-label="${esc(f.name)} löschen">×</button></li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Noch keine Favoriten. Tippe in der Tagesansicht auf den Stern bei einer Mahlzeit oder sag dem Assistenten: „Speichere das als Favorit.“</p>'}</div>`;
+}
+
 function recipesCard(rc) {
   if (!rc) return "";
   const li = (r) => `<li style="grid-template-columns:1fr"><div><b>${esc(r.name)}</b> <span class="muted small">${fmt(r.portions, r.portions % 1 ? 1 : 0)} Portionen, ${fmt(r.per_portion.kcal)} kcal je Portion</span>
-    <div class="btns" style="justify-content:flex-start;margin-top:6px"><button class="btn" data-rlog="${r.id}" style="margin:0">Eintragen</button><button class="btn alt" data-redit="${r.id}">Bearbeiten</button><button class="btn alt" data-rfav="${r.id}">☆ Favorit</button><button class="btn alt" data-rdel="${r.id}">Löschen</button></div></div></li>`;
+    <div class="btns sm" style="justify-content:flex-start;margin-top:8px"><button class="btn" data-rlog="${r.id}">Eintragen</button><button class="btn alt" data-redit="${r.id}">Bearbeiten</button><button class="btn alt" data-rfav="${r.id}">☆ Favorit</button><button class="btn alt" data-rdel="${r.id}">Löschen</button></div></div></li>`;
   return `<h2>Rezepte</h2><div class="card">${rc.recipes.length ? `<ul class="entries">${rc.recipes.map(li).join("")}</ul>` : '<p class="muted" style="margin:0 0 8px">Rezepte rechnen Zutaten mit Mengen auf Portionen um. So lassen sich gemischte Gerichte genau eintragen.</p>'}
-    <button class="btn" data-rnew="1" style="margin-top:8px">Neues Rezept</button></div>`;
+    <button class="btn" data-rnew="1">Neues Rezept</button></div>`;
 }
 
 // ---- Rezept eintragen: Portionen abfragen ----

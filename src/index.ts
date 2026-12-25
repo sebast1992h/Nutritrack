@@ -129,9 +129,14 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (b.revoke_tokens) await execute("DELETE FROM api_tokens WHERE user_id=$1", [u.id]);
     return send(res, 200, { ok: true, tokens_revoked: b.revoke_tokens });
   }
+  if (p === "/api/tour" && m === "POST") {
+    const b = z.object({ state: z.enum(["done", "skipped"]) }).parse(await readJson(req));
+    await execute("UPDATE users SET tour_state=$1 WHERE id=$2", [b.state, u.id]);
+    return send(res, 200, { ok: true, tour_state: b.state });
+  }
   if (p === "/api/sessions" && m === "GET") {
     const rows = await all("SELECT id,created_at,last_seen,ua FROM sessions WHERE user_id=$1 ORDER BY last_seen DESC", [u.id]);
-    return send(res, 200, { sessions: rows.map((r) => ({ ...r, current: r.id === s.sid })) });
+    return send(res, 200, { sessions: rows.map((r) => ({ ...r, created_at: Number(r.created_at), last_seen: Number(r.last_seen), current: r.id === s.sid })) });
   }
   if (p === "/api/sessions" && m === "DELETE") { await execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", [u.id, s.sid]); return send(res, 200, { ok: true }); }
   if ((mm = p.match(/^\/api\/sessions\/(\d+)$/)) && m === "DELETE") { await execute("DELETE FROM sessions WHERE id=$1 AND user_id=$2", [Number(mm[1]), u.id]); return send(res, 200, { ok: true }); }
@@ -234,7 +239,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   if (p === "/api/favorites" && m === "GET") return send(res, 200, { favorites: await core.listFavorites(u), frequent: await core.frequentMeals(u) });
   if (p === "/api/favorites" && m === "POST") return send(res, 201, await core.saveFavorite(u, await readJson(req), pwaActor));
   if ((mm = p.match(/^\/api\/favorites\/(\d+)$/)) && m === "DELETE") return send(res, 200, await core.deleteFavorite(u, Number(mm[1]), pwaActor));
-  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: await all("SELECT id,name,scope,last_used,created_at,expires_at FROM api_tokens WHERE user_id=$1 ORDER BY id", [u.id]) });
+  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: (await all<any>("SELECT id,name,scope,last_used,created_at,expires_at FROM api_tokens WHERE user_id=$1 ORDER BY id", [u.id])).map((t) => ({ ...t, expires_at: t.expires_at == null ? null : Number(t.expires_at) })) });
   if (p === "/api/tokens" && m === "POST") {
     const b = z.object({ name: z.string().min(1).max(60), days: z.number().int().min(1).max(365).default(90), scope: z.enum(["mcp", "ingest"]).default("mcp") }).parse(await readJson(req));
     return send(res, 201, await auth.createToken(u.id, b.name, b.days, b.scope)); // Klartext nur dieses eine Mal

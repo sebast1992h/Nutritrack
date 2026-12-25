@@ -13,12 +13,12 @@ const defaultActor = (source: "pwa" | "mcp" | "system" = "pwa"): Actor => ({
 export type User = {
   id: number; email: string; tz: string; sex: string | null; height_cm: number | null;
   birth_year: number | null; activity_factor: number; goal_kg: number | null; goal_date: string | null;
-  protein_per_kg: number; fat_pct: number; water_goal_ml: number; fiber_goal_g: number; salt_goal_g: number;
+  protein_per_kg: number; fat_pct: number; water_goal_ml: number; fiber_goal_g: number; salt_goal_g: number; tour_state: string | null;
 };
 type Row = Record<string, any>;
 
 export const getUser = (id: number) =>
-  get<User>("SELECT id,email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g,salt_goal_g FROM users WHERE id=$1", [id]);
+  get<User>("SELECT id,email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g,salt_goal_g,tour_state FROM users WHERE id=$1", [id]);
 
 // ---------- Zeit ----------
 export const validTz = (tz: string) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } };
@@ -133,7 +133,7 @@ export async function updateEntry(u: User, kind: Kind, id: number, changes: Row,
 export async function deleteEntry(u: User, kind: Kind, id: number, actor?: Actor) {
   const { t, f } = TBL[kind];
   let before: Row | undefined;
-  await auditMutation({
+  const audit_id = await auditMutation({
     userId: u.id, actor: actor ?? defaultActor("pwa"), action: "delete", entityType: kind, entityId: id,
     summary: `${LABEL[kind]} gelöscht`,
     before: null, after: null,
@@ -145,7 +145,7 @@ export async function deleteEntry(u: User, kind: Kind, id: number, actor?: Actor
     },
     beforeFromMutation: () => before,
   });
-  return { kind, id, deleted: true };
+  return { kind, id, deleted: true, audit_id: Number(audit_id) };
 }
 export async function updateProfile(u: User, input: unknown, actor?: Actor) {
   const p = Profile.parse(input) as Row;
@@ -342,7 +342,7 @@ export async function saveFavorite(u: User, input: unknown, actor?: Actor) {
 export const listFavorites = async (u: User) => await all<Row>(`SELECT ${FAVCOLS} FROM favorites WHERE user_id=$1 ORDER BY uses DESC, name`, [u.id]);
 export async function deleteFavorite(u: User, id: number, actor?: Actor) {
   let before: Row | undefined;
-  await auditMutation({
+  const audit_id = await auditMutation({
     userId:u.id, actor:actor ?? defaultActor("pwa"), action:"delete", entityType:"favorite", entityId:id,
     summary:"Favorit gelöscht", before:null, after:null,
     mutate:async(client)=>{
@@ -353,7 +353,7 @@ export async function deleteFavorite(u: User, id: number, actor?: Actor) {
     },
     beforeFromMutation:()=>before,
   });
-  return { id, deleted: true };
+  return { id, deleted: true, audit_id: Number(audit_id) };
 }
 export async function findFavorite(u: User, name: string) {
   const exact = await get<Row>(`SELECT ${FAVCOLS} FROM favorites WHERE user_id=$1 AND LOWER(name)=LOWER($2)`, [u.id, name.trim()]);
