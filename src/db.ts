@@ -75,6 +75,13 @@ export async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS water(
       id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       day TEXT NOT NULL, time TEXT NOT NULL, ml REAL NOT NULL, via TEXT);
+    CREATE TABLE IF NOT EXISTS measurements(
+      id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      day TEXT NOT NULL, time TEXT NOT NULL, site TEXT NOT NULL, cm REAL NOT NULL, via TEXT);
+    CREATE INDEX IF NOT EXISTS measurements_user_day ON measurements(user_id, site, day);
+    CREATE TABLE IF NOT EXISTS recipes(
+      id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, portions REAL NOT NULL DEFAULT 1, items JSONB NOT NULL DEFAULT '[]', created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE IF NOT EXISTS favorites(
       id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL DEFAULT 0,

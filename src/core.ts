@@ -3,6 +3,7 @@ import { z } from "zod";
 import { get, all, execute } from "./db.ts";
 import { auditMutation, type Actor } from "./audit.ts";
 
+export class UserError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 const defaultActor = (source: "pwa" | "mcp" | "system" = "pwa"): Actor => ({
   actorType: source === "mcp" ? "claude" : "user",
   actorName: source === "mcp" ? "Claude" : "Anwender",
@@ -32,7 +33,7 @@ const rnd = (n: number | null | undefined, d = 0) => (n == null || !isFinite(n) 
 
 // ---------- Schemas ----------
 export const D = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format YYYY-MM-DD").refine((s) => !isNaN(Date.parse(s)), "ungültiges Datum");
-const T = z.string().regex(/^\d{2}:\d{2}$/, "Format HH:MM");
+export const T = z.string().regex(/^\d{2}:\d{2}$/, "Format HH:MM");
 const n = (max: number) => z.number().min(0).max(max);
 const mealSrc = z.enum(["user_exact", "llm_estimate", "barcode"]).default("llm_estimate");
 const actSrc = z.enum(["user_exact", "llm_estimate", "apple_health"]).default("llm_estimate");
@@ -41,7 +42,11 @@ export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: 
 export const Activity = z.object({ ...when, name: z.string().min(1).max(200), minutes: n(1440).optional(), kcal: n(10000), source: actSrc });
 export const Weight = z.object({ ...when, kg: z.number().min(20).max(400) });
 export const Water = z.object({ ...when, ml: z.number().min(1).max(5000) });
-export const SCHEMAS = { meal: Meal, activity: Activity, weight: Weight, water: Water };
+export const SITES = ["taille", "huefte", "brust", "oberarm", "oberschenkel"] as const;
+export const SITE_LABEL: Record<(typeof SITES)[number], string> = { taille: "Taille", huefte: "Hüfte", brust: "Brust", oberarm: "Oberarm", oberschenkel: "Oberschenkel" };
+export const Measure = z.object({ ...when, site: z.enum(SITES), cm: z.number().min(5).max(300) });
+export const SCHEMAS = { meal: Meal, activity: Activity, weight: Weight, water: Water, measure: Measure };
+const LABEL = { meal: "Mahlzeit", activity: "Aktivität", weight: "Gewicht", water: "Wasser", measure: "Körpermaß" } as const;
 export const Profile = z.object({
   tz: z.string().refine(validTz, "unbekannte Zeitzone").optional(),
   sex: z.enum(["m", "f"]).optional(),
@@ -62,6 +67,7 @@ export const TBL = {
   activity: { t: "activities", f: ["day", "time", "name", "minutes", "kcal", "source"] },
   weight: { t: "weights", f: ["day", "time", "kg"] },
   water: { t: "water", f: ["day", "time", "ml"] },
+  measure: { t: "measurements", f: ["day", "time", "site", "cm"] },
 } as const;
 export type Kind = keyof typeof TBL;
 export const isKind = (k: string): k is Kind => Object.hasOwn(TBL, k);
@@ -80,7 +86,7 @@ export async function addEntry(u: User, kind: Kind, input: unknown, via: string,
     actor: actor ?? defaultActor(via === "mcp" ? "mcp" : "pwa"),
     action: "create",
     entityType: kind,
-    summary: `${kind === "meal" ? "Mahlzeit" : kind === "activity" ? "Aktivität" : kind === "weight" ? "Gewicht" : "Wasser"} angelegt: ${d.name ?? d.kg ?? d.ml ?? ""}`,
+    summary: `${LABEL[kind]} angelegt: ${d.name ?? d.kg ?? d.ml ?? (d.site ? SITE_LABEL[d.site as keyof typeof SITE_LABEL] + " " + d.cm + " cm" : "")}`,
     before: null,
     after: null,
     mutate: async (client) => {
@@ -102,7 +108,7 @@ export async function updateEntry(u: User, kind: Kind, id: number, changes: Row,
   let before: Row | undefined, after: Row | undefined;
   await auditMutation({
     userId: u.id, actor: actor ?? defaultActor("pwa"), action: "update", entityType: kind, entityId: id,
-    summary: `${kind === "meal" ? "Mahlzeit" : kind === "activity" ? "Aktivität" : kind === "weight" ? "Gewicht" : "Wasser"} geändert`,
+    summary: `${LABEL[kind]} geändert`,
     before: null, after: null,
     mutate: async (client) => {
       const old = (await client.query(`SELECT * FROM ${t} WHERE id=$1 AND user_id=$2`, [id,u.id])).rows[0];
@@ -123,7 +129,7 @@ export async function deleteEntry(u: User, kind: Kind, id: number, actor?: Actor
   let before: Row | undefined;
   await auditMutation({
     userId: u.id, actor: actor ?? defaultActor("pwa"), action: "delete", entityType: kind, entityId: id,
-    summary: `${kind === "meal" ? "Mahlzeit" : kind === "activity" ? "Aktivität" : kind === "weight" ? "Gewicht" : "Wasser"} gelöscht`,
+    summary: `${LABEL[kind]} gelöscht`,
     before: null, after: null,
     mutate: async (client) => {
       const row = (await client.query(`SELECT * FROM ${t} WHERE id=$1 AND user_id=$2`, [id,u.id])).rows[0];

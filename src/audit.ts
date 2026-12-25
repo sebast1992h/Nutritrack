@@ -49,7 +49,7 @@ export const listAudit = (userId: number, limit = 100) =>
     [userId, Math.min(500, Math.max(1, limit))]);
 
 const ENTRY_TABLE: Record<string, string> = {
-  meal: "meals", activity: "activities", weight: "weights", water: "water",
+  meal: "meals", activity: "activities", weight: "weights", water: "water", measure: "measurements",
 };
 
 function matches(row: any, data: any) {

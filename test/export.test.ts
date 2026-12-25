@@ -47,7 +47,7 @@ test("Export: Anmeldung nötig, ZIP-Header, alle Dateien vorhanden und konsisten
   assert.match(r.headers.get("content-disposition")!, /^attachment; filename="nutritrack-export-\d{4}-\d\d-\d\d\.zip"$/);
   assert.equal(r.headers.get("cache-control"), "no-store");
   const f = unzip(Buffer.from(await r.arrayBuffer()));
-  assert.deepEqual(Object.keys(f).sort(), ["README.txt", "activities.csv", "audit.csv", "export.json", "favorites.csv", "meals.csv", "products.csv", "water.csv", "weights.csv"]);
+  assert.deepEqual(Object.keys(f).sort(), ["README.txt", "activities.csv", "audit.csv", "export.json", "favorites.csv", "meals.csv", "measurements.csv", "products.csv", "recipes.csv", "water.csv", "weights.csv"]);
   const json = JSON.parse(f["export.json"].toString());
   assert.equal(json.format, "nutritrack-export"); assert.equal(json.user.email, "e@x.de");
   assert.equal(json.meals.length, 2); assert.equal(json.weights[0].kg, 80.5); assert.equal(json.api_tokens[0].name, "geheim");

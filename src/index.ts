@@ -13,6 +13,8 @@ import * as off from "./off.ts";
 import * as health from "./health.ts";
 import * as telegram from "./telegram.ts";
 import { exportAll } from "./export.ts";
+import * as extras from "./extras.ts";
+import * as recipes from "./recipes.ts";
 import { weekGoal, calibration } from "./coach.ts";
 import { report, exportCsv } from "./report.ts";
 import { reportPdf } from "./report-pdf.ts";
@@ -134,6 +136,20 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     const days = Math.min(800, Math.max(1, Number(url.searchParams.get("days")) || 30));
     const from = core.D.default(core.addDays(to, -(days - 1))).parse(url.searchParams.get("from") ?? undefined);
     return send(res, 200, { rows: await core.series(u, from, to) });
+  }
+  if (p === "/api/entries/copy" && m === "POST") return send(res, 201, await extras.copyMeals(u, await readJson(req), pwaActor));
+  if (p === "/api/suggestions" && m === "GET") return send(res, 200, await extras.suggestions(u));
+  if (p === "/api/weekreview" && m === "GET") return send(res, 200, await extras.weekReview(u, core.D.optional().parse(url.searchParams.get("week") ?? undefined)));
+  if (p === "/api/milestones" && m === "GET") return send(res, 200, await extras.milestones(u));
+  if (p === "/api/measures" && m === "GET") return send(res, 200, { sites: await extras.measureOverview(u) });
+  if (p === "/api/recipes" && m === "GET") return send(res, 200, { recipes: await recipes.listRecipes(u) });
+  if (p === "/api/recipes" && m === "POST") return send(res, 201, await recipes.saveRecipe(u, await readJson(req)));
+  if ((mm = p.match(/^\/api\/recipes\/(\d+)(?:\/(log|favorite))?$/))) {
+    const id = Number(mm[1]);
+    if (!mm[2] && m === "PUT") return send(res, 200, await recipes.saveRecipe(u, await readJson(req), id));
+    if (!mm[2] && m === "DELETE") return send(res, 200, await recipes.deleteRecipe(u, id));
+    if (mm[2] === "log" && m === "POST") return send(res, 201, await recipes.logRecipe(u, id, await readJson(req), pwaActor));
+    if (mm[2] === "favorite" && m === "POST") return send(res, 201, await recipes.recipeToFavorite(u, id, pwaActor));
   }
   if ((mm = p.match(/^\/api\/entries\/(\w+)(?:\/(\d+))?$/)) && core.isKind(mm[1])) {
     const kind = mm[1], id = Number(mm[2]);
@@ -271,6 +287,7 @@ http.createServer(async (req, res) => {
   } catch (e) {
     if (res.headersSent) return res.end();
     if (e instanceof HttpError) { if (e.status === 413) res.setHeader("connection", "close"); return send(res, e.status, { error: e.message }); } // Rest des zu großen Bodys nicht abwarten
+    if (e instanceof core.UserError) return send(res, e.status, { error: e.message });
     if (e instanceof z.ZodError) return send(res, 400, { error: e.issues.map((i) => `${i.path.join(".") || "Eingabe"}: ${i.message}`).join("; ") });
     console.error(e); send(res, 500, { error: "Interner Fehler" });
   }
