@@ -8,6 +8,7 @@ import * as core from "./core.ts";
 import * as auth from "./auth.ts";
 import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
+import * as off from "./off.ts";
 import { report, exportCsv } from "./report.ts";
 import { reportPdf } from "./report-pdf.ts";
 import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
@@ -16,7 +17,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 const SECURE = (process.env.PUBLIC_URL ?? "").startsWith("https://");
 const TRUST_PROXY = process.env.TRUST_PROXY === "1";   // nur hinter Caddy/Tunnel aktivieren
 const PUB = join(import.meta.dirname, "..", "public");
-const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".wasm": "application/wasm", ".svg": "image/svg+xml" };
 
 class HttpError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
 const send = (res: http.ServerResponse, status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
@@ -135,6 +136,19 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (m === "PUT" && mm[2]) return send(res, 200, await core.updateEntry(u, kind, id, await readJson(req), pwaActor));
     if (m === "DELETE" && mm[2]) return send(res, 200, await core.deleteEntry(u, kind, id, pwaActor));
   }
+  if ((mm = p.match(/^\/api\/barcode\/(\d+)$/)) && m === "GET") {
+    if (await auth.over("barcode:" + u.id, 30, 6e4)) throw tooMany();
+    try { const r = await off.lookup(u.id, mm[1]); return send(res, 200, { ...r, off_enabled: off.offEnabled() }); }
+    catch (e) { if (e instanceof off.ProductError) throw new HttpError(e.status, e.message); throw e; }
+  }
+  if (p === "/api/products" && m === "POST") {
+    try { return send(res, 201, await off.saveUserProduct(u.id, await readJson(req))); }
+    catch (e) { if (e instanceof off.ProductError) throw new HttpError(e.status, e.message); throw e; }
+  }
+  if ((mm = p.match(/^\/api\/products\/(\d+)$/)) && m === "DELETE") {
+    try { await off.deleteUserProduct(u.id, mm[1]); return send(res, 200, { ok: true }); }
+    catch (e) { if (e instanceof off.ProductError) throw new HttpError(e.status, e.message); throw e; }
+  }
   if ((p === "/api/report" || p === "/api/report.pdf" || p === "/api/export.csv") && m === "GET") {
     const to = core.D.default(core.nowIn(u.tz).day).parse(url.searchParams.get("to") ?? undefined);
     const from = core.D.default(core.addDays(to, -6)).parse(url.searchParams.get("from") ?? undefined);
@@ -203,7 +217,8 @@ await migrateSqliteIfPresent();
 http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
   try {
     const url = new URL(req.url ?? "/", "http://x"), p = url.pathname, m = req.method ?? "GET";
     if (p === "/health") return send(res, 200, { ok: true });

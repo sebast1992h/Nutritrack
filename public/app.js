@@ -1,5 +1,6 @@
 import { initChat, destroyChat } from "/chat.js";
 import { renderReport, reportShell } from "/report.js";
+import { openBarcode } from "/barcode.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -126,7 +127,7 @@ async function viewToday() {
     : `<div class="big ${rem < 0 ? "over" : ""}">${fmt(Math.abs(rem))}<span class="lbl">kcal ${rem < 0 ? "drüber" : "übrig"}</span></div>`;
   const items = [...d.meals, ...d.activities, ...d.weights, ...d.waters].sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id);
   const row = (i) => {
-    const tag = i.source === "llm_estimate" ? '<span class="tag">Schätzung</span>' : "";
+    const tag = i.source === "llm_estimate" ? '<span class="tag">Schätzung</span>' : i.source === "barcode" ? '<span class="tag">Etikett</span>' : i.source === "apple_health" ? '<span class="tag">Health</span>' : "";
     const more = [i.fiber != null ? `Ballaststoffe ${fmt(i.fiber)} g` : "", i.sugar != null ? `Zucker ${fmt(i.sugar)} g` : ""].filter(Boolean);
     const [name, sub, val] = i.kind === "meal"
       ? [i.name, `Protein ${fmt(i.protein)} g, Kohlenhydrate ${fmt(i.carbs)} g, Fett ${fmt(i.fat)} g${more.length ? ", " + more.join(", ") : ""}`, `${fmt(i.kcal)} kcal`]
@@ -205,13 +206,14 @@ function openForm(kind, entry) {
     kind = k;
     dlg.innerHTML = `<form id="ef"><h3>${entry ? "Eintrag ändern" : "Eintrag hinzufügen"}</h3>
       ${entry ? "" : `<label for="k">Art</label><select id="k">${Object.entries(KINDS).map(([v, l]) => `<option value="${v}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}
-      ${k === "meal" && !entry ? '<div id="chips" class="chipsrow"></div>' : ""}
+      ${k === "meal" && !entry ? '<button type="button" class="btn alt" id="scan" style="margin:8px 0 0;width:100%">Strichcode scannen</button><div id="chips" class="chipsrow"></div>' : ""}
       <div class="fgrid">${FIELDS[k].map(([n, l, t]) => `<div${t === "text" ? ' style="grid-column:1/-1"' : ""}><label for="f_${n}">${l}</label><input id="f_${n}" type="${t}" ${t === "number" ? 'step="any" min="0" inputmode="decimal"' : ""} ${["name", "kcal", "kg", "ml"].includes(n) ? "required" : ""} value="${esc(entry?.[n] ?? "")}"></div>`).join("")}</div>
       <div class="row2"><div><label for="f_day">Datum</label><input id="f_day" type="date" value="${entry?.day ?? day}"></div>
       <div><label for="f_time">Uhrzeit</label><input id="f_time" type="time" value="${entry?.time ?? (day === cur.today.day ? cur.today.time : "12:00")}"></div></div>
       <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern</button></div></form>`;
     $("#k", dlg)?.addEventListener("change", (e) => draw(e.target.value));
     $("#cx", dlg).onclick = () => dlg.close();
+    $("#scan", dlg)?.addEventListener("click", () => openBarcode({ api, dlg, day: $("#f_day", dlg).value || day, time: $("#f_time", dlg).value || "12:00", onBack: () => draw("meal"), onSaved: (d) => { day = d; show("today"); } }));
     $("#ef", dlg).onsubmit = async (e) => {
       e.preventDefault();
       const body = { day: $("#f_day").value, time: $("#f_time").value };

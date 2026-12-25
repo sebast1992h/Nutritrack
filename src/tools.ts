@@ -2,6 +2,7 @@
 import { z } from "zod";
 import * as core from "./core.ts";
 import { report } from "./report.ts";
+import * as off from "./off.ts";
 import type { Actor } from "./audit.ts";
 
 export type ToolCtx = { userId: number; actor: Actor; via: "mcp" | "chat" };
@@ -69,6 +70,27 @@ export const TOOLS: ToolDef[] = [
       const to = a.to ?? today, from = a.from ?? core.addDays(to, a.period === "month" ? -29 : -6);
       const { daily, ...r } = await report(u, from, to);
       return r;
+    },
+  },
+  {
+    name: "lookup_product", title: "Look up product by barcode", mutates: false,
+    description: "Look up a packaged food by its barcode (EAN-8, UPC-A, EAN-13) in the user's own products and Open Food Facts. Returns name, brand, nutrition per 100 g or 100 ml, typical serving size and warnings. found=false means the product is unknown; then ask the user for the values instead of guessing.",
+    shape: { barcode: z.string().min(8).max(14) },
+    run: async (c, { barcode }) => {
+      try { const r = await off.lookup(c.userId, barcode); return r.product ? { found: true, product: r.product } : { found: false }; }
+      catch (e) { if (e instanceof off.ProductError) return { found: false, error: e.message }; throw e; }
+    },
+  },
+  {
+    name: "log_product", title: "Log packaged product by barcode", mutates: true,
+    description: `Log an amount of a packaged food identified by barcode (grams, or ml for drinks). Use lookup_product first if the amount is unclear (the result has the typical serving size). Fails with an error message for unknown or incomplete products; never invent nutrition values for those. ${when}`,
+    shape: { barcode: z.string().min(8).max(14), amount: z.number().min(1).max(5000), day: core.D.optional(), time: z.string().regex(/^\d{2}:\d{2}$/).optional() },
+    run: async (c, { barcode, amount, day, time }) => {
+      const u = await U(c);
+      const r = await off.lookup(c.userId, barcode);
+      if (!r.product) throw new Error("Produkt nicht gefunden. Werte beim Nutzer erfragen und mit log_meal eintragen.");
+      const added = await core.addEntry(u, "meal", { ...off.mealFor(r.product, amount), day, time }, c.via, c.actor);
+      return { added, day: await core.brief(u, added.day as string) };
     },
   },
   {

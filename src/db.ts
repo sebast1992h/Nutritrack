@@ -106,5 +106,10 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS i_audit_batch ON audit_events(batch_id);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS chat_consent_at TIMESTAMPTZ;
     ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'mcp';
+    CREATE TABLE IF NOT EXISTS product_cache(
+      barcode TEXT PRIMARY KEY, found BOOLEAN NOT NULL, data JSONB, fetched_at BIGINT NOT NULL);
+    CREATE TABLE IF NOT EXISTS user_products(
+      id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      barcode TEXT NOT NULL, data JSONB NOT NULL, updated_at BIGINT NOT NULL, UNIQUE(user_id, barcode));
   `);
 }

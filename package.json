@@ -9,7 +9,8 @@
     "admin": "node src/admin.ts",
     "dev": "node --watch src/index.ts",
     "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:vendor": "node scripts/build-vendor.mjs"
   },
   "engines": {
     "node": ">=22.18"
@@ -24,6 +25,8 @@
     "@types/node": "^22.15.21",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.15.4",
+    "barcode-detector": "^3.2.6",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.3"
   }
 }

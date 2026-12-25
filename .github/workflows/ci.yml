@@ -30,6 +30,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run build:vendor
       - run: npm test
         env:
           DATABASE_URL: postgresql://nutritrack:nutritrack@localhost:5432/nutritrack_test
