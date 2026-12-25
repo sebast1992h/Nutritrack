@@ -79,7 +79,7 @@ Nutritrack verwendet PostgreSQL als Datenbank. Beim `docker compose up` werden D
 
 Die Daten liegen im Docker-Volume `postgres-data`. Zusätzlich dient `nutritrack-data` weiterhin für Daten unter `/data` und lokale Dateien.
 
-Die Zugangsdaten können in `.env` über `POSTGRES_USER`, `POSTGRES_PASSWORD` und `POSTGRES_DB` gesetzt werden.
+Die Zugangsdaten stehen in `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`). **`POSTGRES_PASSWORD` ist Pflicht**: ohne Wert startet der Stack nicht (Vorschlag: `openssl rand -hex 24`). Das Passwort steckt im Datenbank-Volume. Bei einer bestehenden Installation mit dem früheren Standard `nutritrack` trägst du deshalb zuerst genau dieses Passwort ein. Zum Ändern: `docker compose exec postgres psql -U nutritrack -c "ALTER USER nutritrack PASSWORD 'neu'"` und danach denselben Wert in `.env` setzen.
 
 ## MCP-Tools
 
@@ -212,3 +212,12 @@ docker compose cp app:/data/backups ./backups
 - Barcode: UPC-E wird nicht gelesen. Daten aus Open Food Facts sind von der Community gepflegt und können falsch sein; die App warnt bei Unplausiblem.
 - Telegram: nur gegen einen simulierten Telegram-Server getestet, nicht gegen die echte API. Eine Erinnerung pro Nutzer.
 - Apple Health: nur Import, keine Rückrichtung (Mahlzeiten nach Health).
+
+
+## Sicherheit: Anmeldeschutz und Proxy
+
+- **Fehlversuche** werden vor dem Prüfen des Passworts gezählt, auch bei parallelen Anfragen. Gesperrt wird pro Konto und IP (10 Versuche in 15 Minuten), pro IP (30) und für das Konto insgesamt (100, gegen verteiltes Raten). Ein Angreifer sperrt damit nur seine eigene Adresse, nicht dich.
+- **Hash-Last**: Passwort-Hashes laufen nacheinander und die Warteschlange ist auf 8 begrenzt (`HASH_QUEUE_MAX`). Bei Überlast antwortet der Server mit 503 statt zu verstopfen.
+- **`TRUST_PROXY=1`** gehört in jede Installation hinter Caddy oder einem Tunnel. `X-Forwarded-For` zählt nur, wenn die Verbindung aus einem privaten Netz kommt. Der Server warnt im Log, wenn Proxy-Header ohne `TRUST_PROXY` ankommen oder wenn mit `TRUST_PROXY=1` Anfragen ohne Header eintreffen (Port dann vermutlich direkt offen).
+- **Passwort ändern**: Das Formular widerruft auf Wunsch auch alle API-Tokens (Claude, Kurzbefehle müssen danach neu verbunden werden). Admin: `node src/admin.ts reset-password <email> --revoke-tokens`.
+- **Offline-Cache**: Gespeicherte API-Antworten werden bei Abmelden, Login und abgelaufener Sitzung gelöscht.

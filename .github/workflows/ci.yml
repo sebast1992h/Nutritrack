@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Tests
@@ -43,6 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Compose-Stack starten
+        env:
+          POSTGRES_PASSWORD: ci-only-passwort
         run: |
           docker compose up -d --build postgres app
           for i in $(seq 1 30); do

@@ -32,10 +32,13 @@ const SERIES = [
 ];
 let sel = new Set(JSON.parse(localStorage.getItem("sel") || '["trend","weight","deficit","target_deficit"]'));
 
+const wipeCaches = () => { try { caches.keys().then((ks) => ks.filter((k) => k.startsWith("nutritrack-data")).forEach((k) => caches.delete(k))); } catch {} };
 async function api(path, method = "GET", body) {
   const r = await fetch("/api" + path, { method, headers: method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }, body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body ?? {}) });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && !path.startsWith("/login") && !path.startsWith("/register")) wipeCaches();   // Sitzung weg: keine Daten des alten Kontos offline behalten
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
+  if ((path === "/login" || path === "/register") && method === "POST") wipeCaches();            // anderes Konto auf demselben Gerät: nichts vom Vorgänger übernehmen
   return j;
 }
 
@@ -438,6 +441,7 @@ async function viewConnect(newToken) {
     <form class="card" id="pf"><label for="pc" style="margin-top:0">Aktuelles Passwort</label><input id="pc" type="password" autocomplete="current-password" required>
       <label for="pn">Neues Passwort (mindestens 10 Zeichen)</label><input id="pn" type="password" autocomplete="new-password" minlength="10" required>
       <label for="pn2">Neues Passwort wiederholen</label><input id="pn2" type="password" autocomplete="new-password" minlength="10" required>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input id="prt" type="checkbox" checked style="width:auto;margin:0"> Auch alle API-Tokens widerrufen (Claude, Kurzbefehle müssen danach neu verbunden werden)</label>
       <div class="err" id="pe" role="alert"></div><button class="btn" style="margin-top:4px">Passwort ändern</button>
       <p class="muted small" style="margin-bottom:0">Alle anderen Geräte werden dabei abgemeldet.</p></form>
     <h2>Angemeldete Geräte</h2>
@@ -450,7 +454,7 @@ async function viewConnect(newToken) {
   $("#pf").onsubmit = async (e) => {
     e.preventDefault(); const err = $("#pe");
     if ($("#pn").value !== $("#pn2").value) { err.textContent = "Die neuen Passwörter stimmen nicht überein."; return; }
-    try { await api("/password", "POST", { current: $("#pc").value, next: $("#pn").value }); show("connect"); }
+    try { await api("/password", "POST", { current: $("#pc").value, next: $("#pn").value, revoke_tokens: $("#prt").checked }); show("connect"); }
     catch (er) { err.textContent = er.message; }
   };
   $("#cp")?.addEventListener("click", () => navigator.clipboard.writeText(newToken).then(() => ($("#cp").textContent = "Kopiert")));

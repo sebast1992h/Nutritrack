@@ -80,11 +80,11 @@ test("MCP: Token nötig, 17 Tools, Wasser und Favoriten funktionieren", async ()
   assert.equal((await call("log_meal", { items: [{ name: "x", kcal: -1 }] })).isError ?? true, true);
 });
 
-test("Login-Schutz sperrt das Konto nach Fehlversuchen", { timeout: 60000 }, async () => {
-  const accountKey = "login:acct:" + createHash("sha256").update("bob@x.de").digest("hex").slice(0, 16);
-  await pool.query("INSERT INTO rate_limits(key,n,reset_at) VALUES($1,10,$2) ON CONFLICT(key) DO UPDATE SET n=10,reset_at=$2",
-    [accountKey, Date.now() + 900000]);
-  assert.equal(await auth.blocked(accountKey, 10), true);
+test("Login-Schutz sperrt Konto und IP, aber nur für den Angreifer", { timeout: 60000 }, async () => {
+  const k = auth.loginKeys("bob@x.de", "1.2.3.4");
+  await pool.query("INSERT INTO rate_limits(key,n,reset_at) VALUES($1,10,$2) ON CONFLICT(key) DO UPDATE SET n=10,reset_at=$2", [k.acctIp, Date.now() + 900000]);
+  assert.equal(await auth.reserveLogin("bob@x.de", "1.2.3.4"), false);   // 11. Versuch von derselben IP
+  assert.equal(await auth.reserveLogin("bob@x.de", "5.6.7.8"), true);    // Konto ist für andere IPs nicht gesperrt
 });
 
 test("Passwortwechsel beendet die anderen Sitzungen", async () => {

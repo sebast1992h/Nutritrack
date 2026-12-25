@@ -7,6 +7,7 @@ import { get, all, execute } from "./db.ts";
 import { migrateSqliteIfPresent } from "./migrate-sqlite.ts";
 import * as core from "./core.ts";
 import * as auth from "./auth.ts";
+import { clientIp } from "./ip.ts";
 import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
 import * as off from "./off.ts";
@@ -35,7 +36,12 @@ async function readJson(req: http.IncomingMessage) {
   try { return s ? JSON.parse(s) : {}; } catch { throw new HttpError(400, "Ungültiges JSON"); }
 }
 const cookie = (req: http.IncomingMessage, name: string) => req.headers.cookie?.split(";").map((c) => c.trim().split("=")).find(([k]) => k === name)?.[1];
-const ipOf = (req: http.IncomingMessage) => (TRUST_PROXY ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "") || req.socket.remoteAddress || "?";
+let ipWarned = false;
+const ipOf = (req: http.IncomingMessage) => {
+  const r = clientIp(req.socket.remoteAddress || "?", req.headers["x-forwarded-for"], TRUST_PROXY);
+  if (r.warn && !ipWarned) { ipWarned = true; console.warn("WARNUNG: " + r.warn); }
+  return r.ip;
+};
 const tooMany = () => new HttpError(429, "Zu viele Versuche. Bitte später erneut versuchen.");
 
 async function session(req: http.IncomingMessage) {
@@ -79,14 +85,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   }
   if (p === "/api/login" && m === "POST") {
     const b = Login.parse(await readJson(req));
-    const ak = "login:acct:" + auth.sha(b.email).slice(0, 16), ik = "login:ip:" + ip;
-    if (await auth.blocked(ak, 10) || await auth.blocked(ik, 30)) throw tooMany();
+    if (!(await auth.reserveLogin(b.email, ip))) throw tooMany();
     const row = await get<{ id: number; pw: string }>("SELECT id,pw FROM users WHERE email=$1", [b.email]);
     let ok = false, rehash = false;
     if (row) ({ ok, rehash } = await auth.checkPw(b.password, row.pw)); else await auth.dummyCheck(b.password);
-    if (!ok) { await auth.bump(ak, 9e5); await auth.bump(ik, 9e5); throw new HttpError(401, "E-Mail oder Passwort falsch"); }
-    await auth.clearLimit(ak);
-    if (rehash) await execute("UPDATE users SET pw=$1 WHERE id=$2", [await auth.hashPw(b.password), row!.id]);
+    if (!ok) throw new HttpError(401, "E-Mail oder Passwort falsch");
+    await auth.releaseLogin(b.email, ip);
+    if (rehash) { try { await execute("UPDATE users SET pw=$1 WHERE id=$2", [await auth.hashPw(b.password), row!.id]); } catch (e) { if (!(e instanceof auth.Busy)) throw e; } }   // beim nächsten Login erneut
     await startSession(req, res, row!.id);
     return send(res, 200, { ok: true });
   }
@@ -113,15 +118,16 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     res.setHeader("Set-Cookie", "sid=; HttpOnly; Path=/; Max-Age=0"); return send(res, 200, { ok: true });
   }
   if (p === "/api/password" && m === "POST") {
-    const b = z.object({ current: z.string().max(200), next: NewPw }).parse(await readJson(req));
-    const ak = "login:acct:" + auth.sha(u.email).slice(0, 16);
-    if (await auth.blocked(ak, 10)) throw tooMany();
+    const b = z.object({ current: z.string().max(200), next: NewPw, revoke_tokens: z.boolean().default(false) }).parse(await readJson(req));
+    if (!(await auth.reserveLogin(u.email, ip))) throw tooMany();
     const row = await get<{ pw: string }>("SELECT pw FROM users WHERE id=$1", [u.id]);
-    if (!(await auth.checkPw(b.current, row!.pw)).ok) { await auth.bump(ak, 9e5); throw new HttpError(403, "Aktuelles Passwort ist falsch"); }
+    if (!(await auth.checkPw(b.current, row!.pw)).ok) throw new HttpError(403, "Aktuelles Passwort ist falsch");
+    await auth.releaseLogin(u.email, ip);
     if (b.current === b.next) throw new HttpError(400, "Das neue Passwort muss sich vom alten unterscheiden");
     await execute("UPDATE users SET pw=$1 WHERE id=$2", [await auth.hashPw(b.next), u.id]);
     await execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", [u.id, s.sid]);
-    return send(res, 200, { ok: true });
+    if (b.revoke_tokens) await execute("DELETE FROM api_tokens WHERE user_id=$1", [u.id]);
+    return send(res, 200, { ok: true, tokens_revoked: b.revoke_tokens });
   }
   if (p === "/api/sessions" && m === "GET") {
     const rows = await all("SELECT id,created_at,last_seen,ua FROM sessions WHERE user_id=$1 ORDER BY last_seen DESC", [u.id]);
@@ -287,6 +293,7 @@ http.createServer(async (req, res) => {
   } catch (e) {
     if (res.headersSent) return res.end();
     if (e instanceof HttpError) { if (e.status === 413) res.setHeader("connection", "close"); return send(res, e.status, { error: e.message }); } // Rest des zu großen Bodys nicht abwarten
+    if (e instanceof auth.Busy) { res.setHeader("Retry-After", "5"); return send(res, 503, { error: "Der Server ist gerade ausgelastet. Bitte gleich erneut versuchen." }); }
     if (e instanceof core.UserError) return send(res, e.status, { error: e.message });
     if (e instanceof z.ZodError) return send(res, 400, { error: e.issues.map((i) => `${i.path.join(".") || "Eingabe"}: ${i.message}`).join("; ") });
     console.error(e); send(res, 500, { error: "Interner Fehler" });
