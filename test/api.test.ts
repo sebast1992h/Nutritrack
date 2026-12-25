@@ -22,7 +22,7 @@ before(async () => {
   await pool.query("TRUNCATE TABLE audit_events,meals,activities,weights,water,favorites,sessions,api_tokens,rate_limits,users RESTART IDENTITY CASCADE");
   server = spawn(process.execPath, ["src/index.ts"], { env, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.on("data", (d) => (log += d)); server.stderr!.on("data", (d) => (log += d));
-  for (let i = 0; i < 50 && !log.includes("läuft auf Port"); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 50 && !log.includes("EINRICHTUNGSCODE"); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(log.includes("läuft auf Port"), "Server startet nicht:\n" + log);
 });
 after(() => server?.kill());
