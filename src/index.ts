@@ -1,5 +1,6 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { z } from "zod";
 import { get, all, execute } from "./db.ts";
@@ -273,6 +274,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => console.log(`Nutritrack läuft auf Port ${PORT}`));
 
 auth.warnConfig();
+if (!existsSync(join(PUB, "vendor", "scanner.js"))) console.warn("Hinweis: Der Barcode-Scanner ist nicht gebaut (public/vendor fehlt). Bitte `npm run build:vendor` ausführen; ohne das geht nur die manuelle Eingabe.");
 telegram.startTelegram();
 await auth.regCode();
 await auth.cleanup();
