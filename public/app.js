@@ -397,7 +397,7 @@ async function viewConnect(newToken) {
     <h2>Angemeldete Geräte</h2>
     <div class="card"><ul class="entries">${sessions.map((x) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(device(x.ua))}</b>${x.current ? '<span class="tag">dieses Gerät</span>' : ""}<div class="muted small">zuletzt aktiv ${dt(x.last_seen)}</div></div>${x.current ? "<span></span>" : `<button class="x" data-ses="${x.id}" aria-label="Gerät abmelden">×</button>`}</li>`).join("")}</ul>
       ${sessions.length > 1 ? '<button class="btn alt" id="others" style="margin-top:8px">Alle anderen abmelden</button>' : ""}</div>
-    <h2>Konto</h2><div class="card"><p style="margin-top:0">${esc(user.email)}</p><button class="btn alt" id="lo" style="margin:0">Abmelden</button></div>`;
+    <h2>Konto</h2><div class="card"><p style="margin-top:0">${esc(user.email)}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn alt" href="/api/export/all.zip" download style="margin:0;text-decoration:none">Alle Daten exportieren (ZIP)</a><button class="btn alt" id="lo" style="margin:0">Abmelden</button></div><p class="muted small" style="margin:10px 0 0">Der Export enthält Einträge, Profil, Favoriten, eigene Produkte und Audit als JSON und CSV, aber keine Passwörter oder Token.</p></div>`;
   renderTelegram($("#telegram"), api).catch((er) => { $("#telegram").innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
   renderHealth($("#health"), api).catch((er) => { $("#health").innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
   $("#tf").onsubmit = async (e) => { e.preventDefault(); const r = await api("/tokens", "POST", { name: $("#tn").value, days: Number($("#td").value) }); show("connect", r.token); };

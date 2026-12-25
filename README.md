@@ -27,6 +27,7 @@ Ohne eigenen Reverse Proxy startet das Profil `https` Caddy mit automatischem Ze
 | `TRUST_PROXY` | `1`, wenn Caddy oder ein Tunnel davor sitzt (liest die Client-IP aus `X-Forwarded-For`) | `0` |
 | `SESSION_DAYS` | absolute Lebensdauer einer Sitzung | 30 |
 | `SESSION_IDLE_DAYS` | Ablauf bei Nichtbenutzung | 14 |
+| `TELEGRAM_BOT_TOKEN` | Token des Telegram-Bots für Erinnerungen (leer = Funktion aus). Nur in `.env`, nie im Repo | |
 
 ## Konten verwalten (ohne E-Mail-Versand)
 
@@ -139,12 +140,26 @@ Neue Einstellungen:
 
 Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor/`, nicht im Git). Das Dockerfile macht das in einer eigenen Stufe; beim Start ohne Docker einmal `npm ci && npm run build:vendor` ausführen. Die Content-Security-Policy erlaubt dafür `script-src 'self' 'wasm-unsafe-eval'`, die Kamera nur für die eigene Seite (`Permissions-Policy: camera=(self)`).
 
+## Ziele, Erinnerung und Export
+
+**Soll-Defizit** (Diagramm im Verlauf): Gestrichelte Linien „Soll-Defizit“ und „Soll kumuliert“ liegen auf derselben Skala wie das Ist-Defizit. Das Soll ist das tägliche Defizit, das nötig ist, um das Zielgewicht bis zum Zieldatum zu erreichen. Es wird aus dem Gewichtstrend berechnet und ändert sich daher mit ihm. Ohne Zielgewicht, Zieldatum oder nach Ablauf des Datums gibt es keine Linie. Die Auswertung zeigt das Ø Soll-Defizit.
+
+**Wochenziel** (Heute): Mo bis So, Ist-Defizit gegen Soll mit Ampel (grün ab 90 %, gelb ab 60 %, sonst rot). Der laufende Tag zählt nicht.
+
+**Alltagsfaktor-Abgleich** (Ziel): Vergleicht den Gewichtsverlauf der letzten 28 Tage mit dem erwarteten Verlauf und schlägt einen Alltagsfaktor vor. Nur ein Vorschlag mit Knopf „Übernehmen“, nichts passiert automatisch. Voraussetzung: mindestens 21 Tage Spanne, 6 Wiegungen, 14 erfasste Tage (70 %). Werte unter 1,0 oder über 2,0 gelten als unplausibel und werden nicht vorgeschlagen (meist fehlen dann Einträge).
+
+**Top-Lebensmittel** (Auswertung): Pro Eintrag „Favorit“ (Durchschnittsportion) oder „Eintragen“ (heute, Quelle Schätzung).
+
+**Telegram-Erinnerung** (Verbinden): Ein Bot erinnert zur gewählten Uhrzeit, wenn bis dahin noch nichts gegessen wurde (höchstens einmal am Tag, innerhalb von 3 Stunden nach der Uhrzeit, ohne Gesundheitsdaten im Text). Einrichtung: bei @BotFather `/newbot`, Token als `TELEGRAM_BOT_TOKEN` in `.env`, neu starten. In der App „Mit Telegram verknüpfen“, im Bot auf Start tippen (Code gilt 15 Minuten, einmalig, nur im Privatchat). `/stop` im Chat oder „Trennen“ löst die Verknüpfung, ebenso wenn der Bot blockiert wird. Die App fragt Telegram per Long Polling ab (nur ausgehende Verbindungen, kein Webhook). Der Token taucht in keinem Log, keiner Antwort und keinem Fehlertext auf, Chat-IDs gehen nie an den Browser.
+
+**Gesamtexport** (Verbinden, Konto): ZIP mit `export.json` und je einer CSV für Mahlzeiten, Aktivitäten, Gewicht, Wasser, Favoriten, Produkte und Audit. Ohne Passwort, Token-Werte, Sitzungen und Telegram-Verknüpfung; höchstens 5 Exporte pro Stunde.
+
 ## Tests und CI
 
 ```bash
 npm ci
 npm run build:vendor   # Scanner-Bündel (nur für den Barcode-Scanner im Browser nötig)
-npm test        # 48 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
+npm test        # 64 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
 ```
 
 Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.
@@ -172,10 +187,11 @@ docker compose cp app:/data/backups ./backups
 
 - Anmeldung am MCP per Token im Header statt OAuth.
 - Kein 2FA/Passkey, keine E-Mail-Bestätigung, kein Passwort-Reset per E-Mail.
-- Kein Datenexport für Nutzer (Löschung nur per Admin-Befehl). Für Gesundheitsdaten fremder Personen (DSGVO) sind Export, Einwilligung und Datenschutzerklärung Pflicht, bevor du die App für Dritte öffnest.
+- Export ist da, Löschung nur per Admin-Befehl. Für Gesundheitsdaten fremder Personen (DSGVO) sind Einwilligung, Löschfunktion und Datenschutzerklärung Pflicht, bevor du die App für Dritte öffnest.
 - Favoriten und häufige Mahlzeiten sind Vorlagen für einen Portionswert. Gemischte Gerichte mit unterschiedlichen Mengen musst du beim Eintragen anpassen.
 - Offline nur lesend (zuletzt geladene Daten, Tokens und Sitzungen werden nie zwischengespeichert).
 - Das Defizit des laufenden Tages wird in der Tagesansicht angezeigt, fließt aber nicht in Kurve, Wochenwerte und Durchschnitte ein, weil es erst am Tagesende aussagekräftig ist.
 - Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet. Ebenso nicht auf einem echten iPhone getestet: Kamera im installierten Web-App-Symbol, Kurzbefehl-Automation, echte Open-Food-Facts-Antworten (Feldnamen laut Dokumentation, `fiber_100g` und `serving_quantity` nicht bestätigt).
 - Barcode: UPC-E wird nicht gelesen. Daten aus Open Food Facts sind von der Community gepflegt und können falsch sein; die App warnt bei Unplausiblem.
+- Telegram: nur gegen einen simulierten Telegram-Server getestet, nicht gegen die echte API. Eine Erinnerung pro Nutzer.
 - Apple Health: nur Import, keine Rückrichtung (Mahlzeiten nach Health).

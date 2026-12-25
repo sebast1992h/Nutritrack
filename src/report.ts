@@ -91,7 +91,7 @@ const cell = (v: unknown) => {
   const s = guard(String(v));
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-const csv = (head: string[], rows: unknown[][]) => "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
+export const csv = (head: string[], rows: unknown[][]) => "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
 
 export async function exportCsv(u: User, from: string, to: string, kind: "days" | "meals") {
   if (from > to) throw new Error("Das Startdatum liegt nach dem Enddatum");

@@ -58,7 +58,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_progress", title: "Progress", mutates: false,
-    description: "Weight trend, average deficit of the last 7 days, forecast of the goal date (status ok | reached | wrong_direction | too_little_data | no_goal), goal plan (required daily deficit, target kcal and macros) and which profile fields are still missing.",
+    description: "Weight trend, average deficit of the last 7 days, forecast of the goal date (status ok | reached | wrong_direction | too_little_data | no_goal), goal plan (required daily deficit, target kcal and macros) and which profile fields are still missing. Also week_goal (this week's actual vs. target deficit with traffic light) and activity_factor_check (whether the activity factor matches the weight trend; only a suggestion).",
     shape: { days: z.number().int().min(7).max(365).default(30) },
     run: async (c, { days }) => { const u = await U(c); return { ...(await core.progress(u, days)), week_goal: await weekGoal(u), activity_factor_check: await calibration(u) }; },
   },

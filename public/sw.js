@@ -5,7 +5,7 @@ self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) =
 // Netzwerk zuerst, bei Ausfall der letzte gespeicherte Stand: App-Hülle und GET-Daten bleiben offline lesbar. Schreiben geht nur online.
 self.addEventListener("fetch", (e) => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== "GET" || u.origin !== location.origin || u.pathname === "/mcp" || ["/api/tokens", "/api/sessions", "/api/config", "/api/report.pdf", "/api/export.csv"].includes(u.pathname)) return; // sensible Daten nie zwischenspeichern
+  if (r.method !== "GET" || u.origin !== location.origin || u.pathname === "/mcp" || ["/api/tokens", "/api/sessions", "/api/config", "/api/report.pdf", "/api/export.csv", "/api/export/all.zip"].includes(u.pathname)) return; // sensible Daten nie zwischenspeichern
   const cacheName = u.pathname.startsWith("/api/") ? DATA : SHELL;
   e.respondWith(fetch(r).then((res) => { if (res.ok) { const c = res.clone(); caches.open(cacheName).then((ch) => ch.put(r, c)); } return res; }).catch(() => caches.match(r).then((m) => m || Response.error())));
 });

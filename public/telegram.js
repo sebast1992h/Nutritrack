@@ -17,7 +17,7 @@ export async function renderTelegram(box, api, link) {
   const err = (m) => { const e = box.querySelector("#re"); if (e) e.textContent = m; };
   const redo = (l) => renderTelegram(box, api, l).catch((er) => { box.innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
   box.querySelector("#rl")?.addEventListener("click", async () => { try { redo(await api("/telegram/link", "POST", {})); } catch (e) { alert(e.message); } });
-  box.querySelector("#rs")?.addEventListener("click", async () => { try { await api("/telegram/settings", "PUT", { remind_at: box.querySelector("#ra").value || null }); err(""); redo(); } catch (e) { err(e.message); } });
+  box.querySelector("#rs")?.addEventListener("click", async (ev) => { try { await api("/telegram/settings", "PUT", { remind_at: box.querySelector("#ra").value || null }); err(""); ev.target.textContent = "Gespeichert ✓"; setTimeout(() => (ev.target.textContent = "Speichern"), 2000); } catch (e) { err(e.message); } });
   box.querySelector("#rt")?.addEventListener("click", async (ev) => { ev.target.disabled = true; try { await api("/telegram/test", "POST", {}); ev.target.textContent = "Gesendet"; } catch (e) { err(e.message); ev.target.disabled = false; if (/Verknüpfung/.test(e.message)) redo(); } });
   box.querySelector("#ru")?.addEventListener("click", async () => { if (confirm("Telegram trennen?")) { await api("/telegram", "DELETE"); redo(); } });
   if (link && !s.linked) { // nach dem Start im Bot erscheint die Verknüpfung ohne Neuladen
