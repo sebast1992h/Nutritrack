@@ -5,7 +5,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const $ = (s, r = document) => r.querySelector(s);
 
-export function openBarcode({ api, dlg, day, time, onSaved, onBack }) {
+export function openBarcode({ api, dlg, day, time, onSaved, onBack, product }) {
   let stop = null, gen = 0; // gen: ein verspätet startender Scanner wird sofort wieder gestoppt, wenn der Schritt schon verlassen wurde
   const halt = () => { gen++; if (stop) { stop(); stop = null; } };
   dlg.addEventListener("close", halt, { once: true });
@@ -42,13 +42,13 @@ export function openBarcode({ api, dlg, day, time, onSaved, onBack }) {
       <label for="m_name">Bezeichnung</label><input id="m_name" required maxlength="200" value="${esc(p?.name ?? "")}">
       <div class="fgrid"><div><label for="m_unit">Bezugsmenge</label><select id="m_unit"><option value="g">je 100 g</option><option value="ml" ${p?.unit === "ml" ? "selected" : ""}>je 100 ml</option></select></div>
       <div><label for="m_srv">Portion (g/ml, optional)</label><input id="m_srv" type="number" step="any" min="1" inputmode="decimal" value="${p?.serving ?? ""}"></div>
-      ${[["kcal", "Kalorien (kcal)", 1], ["protein", "Protein (g)", 1], ["carbs", "Kohlenhydrate (g)", 1], ["fat", "Fett (g)", 1], ["fiber", "Ballaststoffe (g)", 0], ["sugar", "Zucker (g)", 0]].map(([k, l, req]) => `<div><label for="m_${k}">${l}</label><input id="m_${k}" type="number" step="any" min="0" inputmode="decimal" ${req ? "required" : ""} value="${v(k)}"></div>`).join("")}</div>
+      ${[["kcal", "Kalorien (kcal)", 1], ["protein", "Protein (g)", 1], ["carbs", "Kohlenhydrate (g)", 1], ["fat", "Fett (g)", 1], ["fiber", "Ballaststoffe (g)", 0], ["sugar", "Zucker (g)", 0], ["sat_fat", "Ges. Fett (g)", 0], ["salt", "Salz (g)", 0]].map(([k, l, req]) => `<div><label for="m_${k}">${l}</label><input id="m_${k}" type="number" step="any" min="0" inputmode="decimal" ${req ? "required" : ""} value="${v(k)}"></div>`).join("")}</div>
       <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern und weiter</button></div></form>`;
     cancel($("#cx", dlg));
     $("#mf", dlg).onsubmit = async (e) => {
       e.preventDefault();
       const nv = (k) => { const x = $("#m_" + k, dlg).value; return x === "" ? null : Number(x); };
-      const body = { barcode: code, name: $("#m_name", dlg).value.trim(), brand: p?.brand ?? null, unit: $("#m_unit", dlg).value, serving: nv("srv"), per100: { kcal: nv("kcal"), protein: nv("protein"), carbs: nv("carbs"), fat: nv("fat"), fiber: nv("fiber"), sugar: nv("sugar") } };
+      const body = { barcode: code, name: $("#m_name", dlg).value.trim(), brand: p?.brand ?? null, unit: $("#m_unit", dlg).value, serving: nv("srv"), per100: { kcal: nv("kcal"), protein: nv("protein"), carbs: nv("carbs"), fat: nv("fat"), fiber: nv("fiber"), sugar: nv("sugar"), sat_fat: nv("sat_fat"), salt: nv("salt") } };
       try { const r = await api("/products", "POST", body); amountStep(r.product); } catch (er) { $(".err", dlg).textContent = er.message; }
     };
   }
@@ -67,21 +67,22 @@ export function openBarcode({ api, dlg, day, time, onSaved, onBack }) {
       <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="edit">Werte ändern</button><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern</button></div></form>`;
     cancel($("#cx", dlg));
     const calc = () => { const a = Number($("#amt", dlg).value) || 0, k = a / 100, f = p.per100;
-      $("#prev", dlg).innerHTML = `<b>${fmt(f.kcal * k)} kcal</b><div class="small muted">Protein ${fmt(f.protein * k, 1)} g · Kohlenhydrate ${fmt(f.carbs * k, 1)} g · Fett ${fmt(f.fat * k, 1)} g</div>`; };
+      $("#prev", dlg).innerHTML = `<b>${fmt(f.kcal * k)} kcal</b><div class="small muted">Protein ${fmt(f.protein * k, 1)} g · Kohlenhydrate ${fmt(f.carbs * k, 1)} g · Fett ${fmt(f.fat * k, 1)} g${f.salt != null ? ` · Salz ${fmt(f.salt * k, 2)} g` : ""}</div>`; };
     calc(); $("#amt", dlg).oninput = calc;
     dlg.querySelector(".chips").onclick = (e) => { const b = e.target.closest("[data-a]"); if (b) { $("#amt", dlg).value = b.dataset.a; calc(); } };
     $("#edit", dlg).onclick = () => manualStep(p.barcode, p, "");
     $("#af", dlg).onsubmit = async (e) => {
       e.preventDefault();
-      const a = Number($("#amt", dlg).value), k = a / 100, f = p.per100, m = (x) => (x == null ? undefined : Math.round(x * k * 10) / 10);
-      const meal = { name: `${p.name}${p.brand ? " (" + p.brand + ")" : ""}`.slice(0, 200), kcal: Math.round(f.kcal * k), protein: m(f.protein), carbs: m(f.carbs), fat: m(f.fat), fiber: m(f.fiber), sugar: m(f.sugar), source: "barcode", note: `EAN ${p.barcode}, ${a} ${u}`, day: $("#f_day", dlg).value, time: $("#f_time", dlg).value };
+      const a = Number($("#amt", dlg).value), k = a / 100, f = p.per100, m = (x) => (x == null ? undefined : Math.round(x * k * 10) / 10), m2 = (x) => (x == null ? undefined : Math.round(x * k * 100) / 100);
+      const meal = { name: `${p.name}${p.brand ? " (" + p.brand + ")" : ""}`.slice(0, 200), kcal: Math.round(f.kcal * k), protein: m(f.protein), carbs: m(f.carbs), fat: m(f.fat), fiber: m(f.fiber), sugar: m(f.sugar), sat_fat: m(f.sat_fat), salt: m2(f.salt), source: "barcode", note: `EAN ${p.barcode}, ${a} ${u}`, day: $("#f_day", dlg).value, time: $("#f_time", dlg).value };
       try {
         await api("/entries/meal", "POST", meal);
-        if ($("#fav", dlg).checked) await api("/favorites", "POST", { name: meal.name, kcal: meal.kcal, protein: meal.protein ?? 0, carbs: meal.carbs ?? 0, fat: meal.fat ?? 0, fiber: meal.fiber, sugar: meal.sugar }).catch(() => {});
+        if ($("#fav", dlg).checked) await api("/favorites", "POST", { name: meal.name, kcal: meal.kcal, protein: meal.protein ?? 0, carbs: meal.carbs ?? 0, fat: meal.fat ?? 0, fiber: meal.fiber, sugar: meal.sugar, sat_fat: meal.sat_fat, salt: meal.salt }).catch(() => {});
         halt(); dlg.close(); onSaved(meal.day);
       } catch (er) { $(".err", dlg).textContent = er.message; }
     };
   }
 
-  scanStep();
+  if (product) (product.complete ? amountStep(product) : manualStep(product.barcode, product, "Die Daten sind unvollständig. Bitte ergänzen."));
+  else scanStep();
 }

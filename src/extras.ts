@@ -25,7 +25,8 @@ export async function copyMeals(u: User, input: unknown, actorBase: Actor) {
   const nz = <T,>(v: T | null) => (v == null ? undefined : v);
   for (const m of rows) {
     const time = b.keep_times ? m.time : to === now.day ? now.time : "12:00";
-    await core.addEntry(u, "meal", { day: to, time, name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: nz(m.fiber), sugar: nz(m.sugar), source: m.source, note: nz(m.note) }, "pwa", actor);
+    const keepCat = b.keep_times;   // mit neuer Uhrzeit bekommt die Mahlzeit die dazu passende Kategorie
+    await core.addEntry(u, "meal", { day: to, time, name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: nz(m.fiber), sugar: nz(m.sugar), sat_fat: nz(m.sat_fat), salt: nz(m.salt), category: keepCat ? nz(m.category) : undefined, source: m.source, note: nz(m.note) }, "pwa", actor);
   }
   return { copied: rows.length, to, batch_id: batchId };
 }
@@ -36,7 +37,7 @@ export async function suggestions(u: User) {
   const yesterday = addDays(now.day, -1);
   const slot = await all<any>(
     `SELECT MIN(name) name, COUNT(*)::int times, ROUND(AVG(kcal))::int kcal, ROUND(AVG(protein)::numeric,1)::float protein, ROUND(AVG(carbs)::numeric,1)::float carbs,
-        ROUND(AVG(fat)::numeric,1)::float fat, ROUND(AVG(fiber)::numeric,1)::float fiber, ROUND(AVG(sugar)::numeric,1)::float sugar, MAX(day) last_day
+        ROUND(AVG(fat)::numeric,1)::float fat, ROUND(AVG(fiber)::numeric,1)::float fiber, ROUND(AVG(sugar)::numeric,1)::float sugar, ROUND(AVG(sat_fat)::numeric,1)::float sat_fat, ROUND(AVG(salt)::numeric,2)::float salt, MAX(day) last_day
      FROM meals WHERE user_id=$1 AND day>=$2 AND day<$3
        AND ABS((SUBSTR(time,1,2)::int*60 + SUBSTR(time,4,2)::int) - $4) <= 90
      GROUP BY LOWER(name) HAVING COUNT(*)>=2 ORDER BY times DESC, last_day DESC LIMIT 6`, [u.id, addDays(now.day, -60), now.day, mins]);
@@ -84,6 +85,22 @@ export async function weekReview(u: User, anyDay?: string) {
   if (wkend.length >= 1 && wkday.length >= 3) {
     const a = wkend.reduce((s, x) => s + x.kcal!, 0) / wkend.length, b = wkday.reduce((s, x) => s + x.kcal!, 0) / wkday.length;
     if (a > b * 1.15) { weak.push(`Am Wochenende im Schnitt ${nf(a - b)} kcal mehr als unter der Woche.`); tips.push("Plane für das Wochenende eine feste Mahlzeit mit Kalorienobergrenze, dann bleibt der Rest flexibel."); }
+  }
+  // Salz und gesättigte Fette: nur beurteilen, wenn mindestens 70 % der Mahlzeiten der Woche den Wert haben (sonst wäre die Summe zu klein und das Lob falsch)
+  const cov = (await all<{ n: number; s: number; f: number }>("SELECT COUNT(*)::int n, COUNT(salt)::int s, COUNT(sat_fat)::int f FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3", [u.id, from, to]))[0];
+  if (c.days_logged >= 3 && cov.n > 0) {
+    const sDays = done.filter((x) => x.salt != null);
+    if (cov.s / cov.n >= 0.7 && sDays.length >= 3) {
+      const avg = sDays.reduce((s, x) => s + x.salt!, 0) / sDays.length;
+      if (avg <= u.salt_goal_g) good.push(`Salz im Schnitt ${nf(avg, 1)} g pro Tag (Ziel höchstens ${nf(u.salt_goal_g, 1)} g).`);
+      else if (avg > u.salt_goal_g * 1.2) { weak.push(`Salz im Schnitt ${nf(avg, 1)} g pro Tag (Ziel höchstens ${nf(u.salt_goal_g, 1)} g).`); tips.push("Viel Salz steckt in Brot, Wurst, Käse und Fertiggerichten. Ein Austausch pro Tag bringt schon etwas."); }
+    }
+    const fDays = done.filter((x) => x.sat_fat != null && x.kcal != null);
+    if (cov.f / cov.n >= 0.7 && fDays.length >= 3) {
+      const avg = fDays.reduce((s, x) => s + x.sat_fat!, 0) / fDays.length, kcal = fDays.reduce((s, x) => s + x.kcal!, 0) / fDays.length, max = (kcal * 0.1) / 9;
+      if (avg <= max) good.push(`Gesättigte Fette im Schnitt ${nf(avg, 1)} g (höchstens ${nf(max, 0)} g, das sind 10 % der Energie).`);
+      else if (avg > max * 1.2) { weak.push(`Gesättigte Fette im Schnitt ${nf(avg, 1)} g (höchstens ${nf(max, 0)} g, das sind 10 % der Energie).`); tips.push("Gesättigte Fette stecken vor allem in Wurst, Butter, Sahne und Käse. Pflanzenöle und Nüsse sind eine Alternative."); }
+    }
   }
   const over = done.filter((x) => x.budget != null).map((x) => ({ x, d: x.kcal! - (x.budget as number) })).sort((p, q) => q.d - p.d)[0];
   const best = done.filter((x) => x.deficit != null).sort((p, q) => (q.deficit as number) - (p.deficit as number))[0];

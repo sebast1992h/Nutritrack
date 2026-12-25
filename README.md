@@ -94,6 +94,7 @@ Die Zugangsdaten stehen in `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGR
 | `get_day_summary` | Tagesbilanz mit allen Einträgen und IDs |
 | `get_progress` | Trend, Ø-Defizit 7 Tage, Prognose zum Zielgewicht, Zielplan, fehlende Profilfelder |
 | `get_report` | Auswertung für Woche, Monat oder frei gewählten Zeitraum mit Vorperiode, Top-Lebensmitteln und Tageszeiten |
+| `search_food` | Lebensmittel per Text suchen (Favoriten, eigene Produkte, Open Food Facts) |
 | `lookup_product` / `log_product` | Verpacktes Produkt per Strichcode nachschlagen (eigene Produkte, Open Food Facts) und mit Menge eintragen |
 | `set_goal` | Zielgewicht/-datum und Profil |
 | `update_entry` / `delete_entry` | Korrigieren und Löschen per ID |
@@ -155,6 +156,16 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 
 **Meilensteine** (Ziel-Tab, Hinweis auf Heute): Jedes volle kg beim Trendgewicht gegenüber dem ersten Gewicht, Zielgewicht erreicht, jedes volle cm bei den Maßen (Taille und Hüfte: weniger), Wochen mit erreichtem Wochenziel und mit Proteinziel (90 %) bei 1, 4, 8, 12, 26 und 52 Wochen. Bewusst keine Serien und keine Strafen.
 
+## Kategorien, Salz, Textsuche und Wochen-Check
+
+**Mahlzeiten-Kategorien**: Vier feste Gruppen (Frühstück, Mittagessen, Abendessen, Snacks), die Heute-Liste zeigt sie mit Zwischensumme. Ohne Angabe ordnet die App nach Uhrzeit zu: 04:00–10:29 Frühstück, 10:30–14:29 Mittag, 17:00–21:29 Abend, sonst Snack. Im Dialog folgt das Feld der Uhrzeit, bis du es selbst änderst. Bestehende Einträge werden beim Start einmalig nach derselben Regel zugeordnet. „Kopieren“ übernimmt die Kategorie nur mit Uhrzeiten, sonst gilt die neue Uhrzeit.
+
+**Salz und gesättigte Fette**: Optionale Felder je Mahlzeit (auch bei Favoriten, Strichcode, Export, CSV, Chat/MCP). Tagesziel Salz im Profil (Standard 6 g, Höchstwert); gesättigte Fette gelten bis 10 % der Energie des Tagesbudgets. Die Kacheln zeigen, bei wie viel Prozent der Mahlzeiten eine Angabe vorliegt, denn fehlende Angaben sind keine Nullen. Der Wochenrückblick bewertet beides nur, wenn mindestens 70 % der Mahlzeiten der Woche den Wert haben und an mindestens 3 Tagen etwas erfasst wurde (gut: im Ziel, schwach: mehr als 20 % darüber). Rezepte enthalten (noch) kein Salz und keine gesättigten Fette.
+
+**Textsuche**: Das Suchfeld im Eintragsdialog durchsucht Favoriten, eigene Produkte und Open Food Facts (höchstens 5 + 5 + 15 Treffer, nur mit kcal-Angabe). Treffer führen zur Mengenabfrage wie beim Strichcode. Antworten werden 1 Tag zwischengespeichert; Limits: 30 Suchen pro Minute und Nutzer, global 8 pro Minute an Open Food Facts (`OFF_CONTACT` ist nötig). Fällt Open Food Facts aus, bleiben Favoriten und eigene Produkte nutzbar. Daten unter ODbL, ohne Gewähr.
+
+**Wochen-Check**: Auf „Heute“ erscheint ein Vorschlag, wenn der aus Aufnahme und Gewichtstrend der letzten 28 Tage geschätzte Verbrauch deutlich vom angenommenen abweicht. „Übernehmen“ setzt den Alltagsfaktor im Profil (mit Audit-Eintrag), „Später“ blendet bis Montag aus. Ohne dein Okay ändert sich nichts.
+
 ## Ziele, Erinnerung und Export
 
 **Soll-Defizit** (Diagramm im Verlauf): Gestrichelte Linien „Soll-Defizit“ und „Soll kumuliert“ liegen auf derselben Skala wie das Ist-Defizit. Das Soll ist das tägliche Defizit, das nötig ist, um das Zielgewicht bis zum Zieldatum zu erreichen. Es wird aus dem Gewichtstrend berechnet und ändert sich daher mit ihm. Ohne Zielgewicht, Zieldatum oder nach Ablauf des Datums gibt es keine Linie. Die Auswertung zeigt das Ø Soll-Defizit.
@@ -176,7 +187,7 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 ```bash
 npm ci
 npm run build:vendor   # Scanner-Bündel (nur für den Barcode-Scanner im Browser nötig)
-npm test        # 73 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
+npm test        # 92 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
 ```
 
 Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.
@@ -209,6 +220,7 @@ docker compose cp app:/data/backups ./backups
 - Offline nur lesend (zuletzt geladene Daten, Tokens und Sitzungen werden nie zwischengespeichert).
 - Das Defizit des laufenden Tages wird in der Tagesansicht angezeigt, fließt aber nicht in Kurve, Wochenwerte und Durchschnitte ein, weil es erst am Tagesende aussagekräftig ist.
 - Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet. Ebenso nicht auf einem echten iPhone getestet: Kamera im installierten Web-App-Symbol, Kurzbefehl-Automation, echte Open-Food-Facts-Antworten (Feldnamen laut Dokumentation, `fiber_100g` und `serving_quantity` nicht bestätigt).
+- Textsuche: nur gegen einen simulierten Open-Food-Facts-Server getestet; Trefferqualität und echte Limits der Live-Suche sind unbestätigt. Der Wochen-Check erscheint nur in der Heute-Ansicht, nicht per Telegram.
 - Barcode: UPC-E wird nicht gelesen. Daten aus Open Food Facts sind von der Community gepflegt und können falsch sein; die App warnt bei Unplausiblem.
 - Telegram: nur gegen einen simulierten Telegram-Server getestet, nicht gegen die echte API. Eine Erinnerung pro Nutzer.
 - Apple Health: nur Import, keine Rückrichtung (Mahlzeiten nach Health).

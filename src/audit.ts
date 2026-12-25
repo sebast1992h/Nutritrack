@@ -87,15 +87,15 @@ export async function undoAuditEvent(userId: number, eventId: number) {
       } else if (event.action === "delete") {
         const d = event.before_data;
         if((await client.query("SELECT id FROM favorites WHERE id=$1",[d.id])).rows[0]) throw new Error("Konflikt: Die Favoriten-ID wird bereits verwendet");
-        await client.query(`INSERT INTO favorites(id,user_id,name,kcal,protein,carbs,fat,fiber,sugar,uses,last_used)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [d.id,userId,d.name,d.kcal,d.protein,d.carbs,d.fat,d.fiber,d.sugar,d.uses,d.last_used]);
+        await client.query(`INSERT INTO favorites(id,user_id,name,kcal,protein,carbs,fat,fiber,sugar,uses,last_used,sat_fat,salt)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [d.id,userId,d.name,d.kcal,d.protein,d.carbs,d.fat,d.fiber,d.sugar,d.uses,d.last_used,d.sat_fat??null,d.salt??null]);
       } else {
         const d = event.before_data;
         const current = (await client.query("SELECT * FROM favorites WHERE id=$1 AND user_id=$2",[event.entity_id,userId])).rows[0];
         if (!matches(current,event.after_data)) throw new Error("Konflikt: Der Favorit wurde inzwischen verändert");
-        const r = await client.query("UPDATE favorites SET name=$1,kcal=$2,protein=$3,carbs=$4,fat=$5,fiber=$6,sugar=$7,uses=$8,last_used=$9 WHERE id=$10 AND user_id=$11",
-          [d.name,d.kcal,d.protein,d.carbs,d.fat,d.fiber,d.sugar,d.uses,d.last_used,d.id ?? Number(event.entity_id),userId]);
+        const r = await client.query("UPDATE favorites SET name=$1,kcal=$2,protein=$3,carbs=$4,fat=$5,fiber=$6,sugar=$7,uses=$8,last_used=$9,sat_fat=$12,salt=$13 WHERE id=$10 AND user_id=$11",
+          [d.name,d.kcal,d.protein,d.carbs,d.fat,d.fiber,d.sugar,d.uses,d.last_used,d.id ?? Number(event.entity_id),userId,d.sat_fat??null,d.salt??null]);
         if (!r.rowCount) throw new Error("Konflikt: Der Favorit wurde inzwischen verändert oder gelöscht");
       }
     } else {

@@ -97,8 +97,8 @@ export async function exportCsv(u: User, from: string, to: string, kind: "days" 
   if (from > to) throw new Error("Das Startdatum liegt nach dem Enddatum");
   if (diffDays(from, to) + 1 > MAX_DAYS) throw new Error(`Maximal ${MAX_DAYS} Tage pro Export`);
   if (kind === "meals") {
-    const r = await all<any>("SELECT day,time,name,kcal,protein,carbs,fat,fiber,sugar,source FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 ORDER BY day,time,id", [u.id, from, to]);
-    return csv(["Datum", "Zeit", "Bezeichnung", "kcal", "Protein g", "Kohlenhydrate g", "Fett g", "Ballaststoffe g", "Zucker g", "Quelle"], r.map((m) => [m.day, m.time, m.name, m.kcal, m.protein, m.carbs, m.fat, m.fiber, m.sugar, m.source]));
+    const r = await all<any>("SELECT day,time,category,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt,source FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 ORDER BY day,time,id", [u.id, from, to]);
+    return csv(["Datum", "Zeit", "Kategorie", "Bezeichnung", "kcal", "Protein g", "Kohlenhydrate g", "Fett g", "Ballaststoffe g", "Zucker g", "Ges. Fett g", "Salz g", "Quelle"], r.map((m) => [m.day, m.time, m.category, m.name, m.kcal, m.protein, m.carbs, m.fat, m.fiber, m.sugar, m.sat_fat, m.salt, m.source]));
   }
   const rows = await series(u, from, to);
   return csv(["Datum", "Gewicht kg", "Trend kg", "kcal", "Protein g", "Kohlenhydrate g", "Fett g", "Ballaststoffe g", "Zucker g", "Wasser ml", "Training kcal", "Verbrauch kcal", "Budget kcal", "Defizit kcal"],

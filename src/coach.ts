@@ -1,5 +1,6 @@
 // Wochenziel (Ampel) und Abgleich des Alltagsfaktors mit dem tatsächlichen Gewichtsverlauf.
 import { type User, series, daySummary, nowIn, addDays, diffDays } from "./core.ts";
+import { get, execute } from "./db.ts";
 
 const rnd = (n: number | null | undefined, d = 0) => (n == null || !isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
 const mean = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
@@ -33,7 +34,19 @@ export function impliedFactor(avgIntake: number, deltaKg: number, spanDays: numb
 }
 const WINDOW = 28, MIN_SPAN = 21, MIN_WEIGHINGS = 6, MIN_LOGGED = 14, MIN_RATE = 0.7;
 
+// Wochen-Check: Vorschlag gilt bis zum Montag als erledigt, wenn du ihn wegklickst
+const mondayOf = (d: string) => addDays(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7));
+export async function dismissCheckin(u: User) {
+  const week = mondayOf(nowIn(u.tz).day);
+  await execute("UPDATE users SET checkin_dismissed=$1 WHERE id=$2", [week, u.id]);
+  return { dismissed: true, until: addDays(week, 7) };
+}
 export async function calibration(u: User) {
+  const r = await calibrationRaw(u);
+  const d = (await get<{ c: string | null }>("SELECT checkin_dismissed c FROM users WHERE id=$1", [u.id]))?.c;
+  return { ...r, dismissed: d != null && d === mondayOf(nowIn(u.tz).day) };
+}
+async function calibrationRaw(u: User) {
   const today = nowIn(u.tz).day, to = addDays(today, -1), from = addDays(today, -WINDOW);
   const cur = u.activity_factor;
   const out: Record<string, unknown> = { current_factor: cur, window_days: WINDOW };
@@ -60,6 +73,7 @@ export async function calibration(u: User) {
     ? "Der Gewichtsverlauf passt nicht zu den erfassten Kalorien (rechnerisch weniger als Grundumsatz). Am wahrscheinlichsten fehlen Mahlzeiten oder sie sind zu niedrig geschätzt. Prüfe zuerst die Erfassung, bevor du den Faktor änderst."
     : "Der Gewichtsverlauf passt nicht zu den erfassten Kalorien (rechnerisch sehr hoher Verbrauch). Am wahrscheinlichsten sind Mahlzeiten zu hoch geschätzt oder doppelt erfasst." };
   const suggested = rnd(raw, 2)!;
+  Object.assign(out, { observed_tdee: Math.round(intake - (delta * 7700) / span), current_tdee: Math.round(bmr * cur + training), budget_change: Math.round((suggested - cur) * bmr) });
   if (Math.abs(suggested - cur) < 0.05) return { ...out, status: "ok", suggested_factor: suggested, message: "Dein Alltagsfaktor passt zum tatsächlichen Gewichtsverlauf." };
   return { ...out, status: "suggest", suggested_factor: suggested, message: `Dein Gewichtsverlauf passt eher zu einem Alltagsfaktor von ${suggested.toLocaleString("de-DE")} als zu ${cur.toLocaleString("de-DE")}. Das ist eine Schätzung (Wassereinlagerungen und Erfassungsfehler verfälschen sie).` };
 }

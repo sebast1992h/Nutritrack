@@ -140,6 +140,20 @@ export async function initializeDatabase() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS digest_last TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS digest_cfg JSONB;
     CREATE UNIQUE INDEX IF NOT EXISTS users_telegram_chat ON users(telegram_chat_id) WHERE telegram_chat_id IS NOT NULL;
+    ALTER TABLE meals ADD COLUMN IF NOT EXISTS category TEXT;
+    ALTER TABLE meals ADD COLUMN IF NOT EXISTS sat_fat REAL;
+    ALTER TABLE meals ADD COLUMN IF NOT EXISTS salt REAL;
+    ALTER TABLE favorites ADD COLUMN IF NOT EXISTS sat_fat REAL;
+    ALTER TABLE favorites ADD COLUMN IF NOT EXISTS salt REAL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS salt_goal_g REAL NOT NULL DEFAULT 6;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS checkin_dismissed TEXT;
+    -- Kategorie nach Uhrzeit nachtragen (einmalig wirksam, danach gibt es keine Zeilen ohne Kategorie mehr)
+    UPDATE meals SET category = CASE
+      WHEN time >= '04:00' AND time < '10:30' THEN 'fruehstueck'
+      WHEN time >= '10:30' AND time < '14:30' THEN 'mittag'
+      WHEN time >= '17:00' AND time < '21:30' THEN 'abend'
+      ELSE 'snack' END
+      WHERE category IS NULL;
     CREATE TABLE IF NOT EXISTS telegram_links(
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE TABLE IF NOT EXISTS product_cache(

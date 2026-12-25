@@ -9,6 +9,8 @@ import { renderReview } from "/review.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const CATS = [["fruehstueck", "Frühstück"], ["mittag", "Mittagessen"], ["abend", "Abendessen"], ["snack", "Snacks"]];
+const catFor = (t) => (t >= "04:00" && t < "10:30" ? "fruehstueck" : t >= "10:30" && t < "14:30" ? "mittag" : t >= "17:00" && t < "21:30" ? "abend" : "snack");   // wie im Server
 const shortDay = (d) => d.slice(8) + "." + d.slice(5, 7) + ".";
 
 let user = null, tab = "today", day = null, cur = null, chartRows = [];
@@ -108,7 +110,7 @@ async function viewToday() {
   const d = (cur = await api("/day" + (day ? `?date=${day}` : "")));
   day = d.day;
   const mon = mondayOf(day), sun = shiftDay(mon, 6), today = d.today.day;
-  const [{ rows }, { rows: tr }, fc, wg] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30"), api("/forecast"), api("/weekgoal").catch(() => null)]);
+  const [{ rows }, { rows: tr }, fc, wg, cal] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30"), api("/forecast"), api("/weekgoal").catch(() => null), day === (cur?.today?.day ?? day) ? api("/calibration").catch(() => null) : null]);
   const isToday = day === today;
   const ms = isToday ? await api("/milestones").catch(() => null) : null;
   const e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
@@ -150,7 +152,7 @@ async function viewToday() {
   const items = [...d.meals, ...d.activities, ...d.weights, ...d.waters].sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id);
   const row = (i) => {
     const tag = i.source === "llm_estimate" ? '<span class="tag">Schätzung</span>' : i.source === "barcode" ? '<span class="tag">Etikett</span>' : i.source === "apple_health" ? '<span class="tag">Health</span>' : "";
-    const more = [i.fiber != null ? `Ballaststoffe ${fmt(i.fiber)} g` : "", i.sugar != null ? `Zucker ${fmt(i.sugar)} g` : ""].filter(Boolean);
+    const more = [i.fiber != null ? `Ballaststoffe ${fmt(i.fiber)} g` : "", i.sugar != null ? `Zucker ${fmt(i.sugar)} g` : "", i.sat_fat != null ? `ges. Fett ${fmt(i.sat_fat, 1)} g` : "", i.salt != null ? `Salz ${fmt(i.salt, 1)} g` : ""].filter(Boolean);
     const [name, sub, val] = i.kind === "meal"
       ? [i.name, `Protein ${fmt(i.protein)} g, Kohlenhydrate ${fmt(i.carbs)} g, Fett ${fmt(i.fat)} g${more.length ? ", " + more.join(", ") : ""}`, `${fmt(i.kcal)} kcal`]
       : i.kind === "activity" ? [i.name, "Training" + (i.minutes ? `, ${fmt(i.minutes)} min` : ""), `${fmt(i.kcal)} kcal`]
@@ -158,11 +160,25 @@ async function viewToday() {
       : ["Gewicht", "", `${fmt(i.kg, 1)} kg`];
     return `<li><span class="muted small">${esc(i.time)}</span><div><button class="name" data-edit="${i.kind}:${i.id}">${esc(name)}</button>${tag}${i.kind === "meal" ? `<button class="star" data-fav="${i.id}" aria-pressed="${!!i.is_fav}" aria-label="${i.is_fav ? "Favorit, erneut speichern aktualisiert die Werte" : "Als Favorit speichern"}">${i.is_fav ? "★" : "☆"}</button>` : ""}${i.kind === "meal" ? `<button class="star" data-copy="${i.id}" aria-label="${esc(name)} jetzt erneut eintragen" title="Jetzt erneut eintragen">↻</button>` : ""}<div class="muted small">${esc(sub)}</div></div><span class="val">${val}</span><button class="x" data-del="${i.kind}:${i.id}" aria-label="${esc(name)} löschen">×</button></li>`;
   };
+  // Mahlzeiten nach Kategorie mit Zwischensumme, danach Training, Wasser und Gewicht in Zeitfolge
+  const entriesHtml = () => {
+    const meals = items.filter((i) => i.kind === "meal"), rest = items.filter((i) => i.kind !== "meal");
+    let html = "";
+    for (const [k, l] of CATS) {
+      const g = meals.filter((m) => (m.category ?? catFor(m.time)) === k);
+      if (g.length) html += `<li class="cathead"><b>${l}</b><span class="muted small">${fmt(g.reduce((s, m) => s + m.kcal, 0))} kcal</span></li>` + g.map(row).join("");
+    }
+    if (rest.length) html += (meals.length ? '<li class="cathead"><b>Training, Wasser, Gewicht</b></li>' : "") + rest.map(row).join("");
+    return html;
+  };
   const M = [["Protein", "protein", "--p", "protein_g"], ["Kohlenhydrate", "carbs", "--c", "carbs_g"], ["Fett", "fat", "--f", "fat_g"]];
   const moreTiles = `<div class="tiles">
     <div class="tile">Wasser<b>${fmt(d.water_ml / 1000, 1)}<small> / ${fmt(d.water_goal_ml / 1000, 1)} l</small></b><span><i style="width:${Math.min(100, (d.water_ml / d.water_goal_ml) * 100)}%;background:var(--s7)"></i></span><div class="qb"><button data-water="250" aria-label="250 Milliliter Wasser hinzufügen">+250</button><button data-water="500" aria-label="500 Milliliter Wasser hinzufügen">+500</button></div></div>
     <div class="tile">Ballaststoffe<b>${fmt(e.fiber)}<small> / ${fmt(d.fiber_goal_g)} g</small></b><span><i style="width:${Math.min(100, (e.fiber / d.fiber_goal_g) * 100)}%;background:var(--s8)"></i></span></div>
-    <div class="tile">Zucker<b>${fmt(e.sugar)}<small> g</small></b></div></div>`;
+    <div class="tile">Zucker<b>${fmt(e.sugar)}<small> g</small></b></div></div>
+    <div class="tiles">
+    <div class="tile" title="Höchstwert pro Tag">Salz (max.)<b>${d.salt_known === 0 ? "–" : fmt(e.salt, 1)}<small> / ${fmt(d.salt_goal_g, 1)} g</small></b><span><i style="width:${Math.min(100, (e.salt / d.salt_goal_g) * 100)}%;background:${e.salt > d.salt_goal_g ? "var(--bad)" : "var(--s9)"}"></i></span>${d.salt_known != null && d.salt_known < 100 ? `<div class="small muted" style="font-weight:600;margin-top:4px">${d.salt_known === 0 ? "keine Angaben" : d.salt_known + " % der Mahlzeiten mit Angabe"}</div>` : ""}</div>
+    <div class="tile" title="Höchstwert: 10 % der Energie">Ges. Fett (max.)<b>${fmt(e.sat_fat, 1)}<small>${d.sat_fat_max_g ? " / " + fmt(d.sat_fat_max_g) : ""} g</small></b><span><i style="width:${d.sat_fat_max_g ? Math.min(100, (e.sat_fat / d.sat_fat_max_g) * 100) : 0}%;background:${d.sat_fat_max_g && e.sat_fat > d.sat_fat_max_g ? "var(--bad)" : "var(--f)"}"></i></span></div></div>`;
   const fcMsg = {
     no_goal: "Setze im Tab „Ziel“ ein Zielgewicht, dann erscheint hier die Prognose.",
     too_little_data: `Noch zu wenig Daten: Die Prognose braucht mindestens 3 abgeschlossene Tage mit Mahlzeiten (bisher ${fc.tracked_days ?? 0}).`,
@@ -193,6 +209,7 @@ async function viewToday() {
     ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}
     <div class="tiles">${M.map(([l, k, c, t]) => `<div class="tile">${l}<b>${fmt(e[k])}<small>${p[t] ? " / " + fmt(p[t]) : ""} g</small></b><span><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></span></div>`).join("")}</div>
     ${moreTiles}
+    ${isToday && cal?.status === "suggest" && !cal.dismissed ? `<div class="hint checkin" role="group" aria-label="Wochen-Check"><b>Wochen-Check:</b> Laut Gewichtsverlauf verbrauchst du etwa ${fmt(cal.observed_tdee)} kcal pro Tag (bisher geschätzt: ${fmt(cal.current_tdee)}). Mit Alltagsfaktor ${fmt(cal.suggested_factor, 2)} ${cal.budget_change >= 0 ? "steigt" : "sinkt"} dein Tagesbudget um etwa ${fmt(Math.abs(cal.budget_change))} kcal.${Math.abs(cal.budget_change) > 300 ? " Das ist eine große Änderung: Prüfe vorher, ob alle Mahlzeiten und Wiegungen erfasst sind." : ""}<div class="btns" style="margin-top:8px"><button class="btn" data-cal-apply="${cal.suggested_factor}" style="margin:0">Übernehmen</button><button class="btn alt" data-cal-later style="margin:0">Später</button><button class="btn alt" data-cal-details style="margin:0">Details</button></div><p class="muted small" style="margin:8px 0 0">Eine Schätzung aus Aufnahme und Gewichtstrend der letzten 28 Tage. Es ändert sich nichts ohne dein Okay, und die Änderung steht im Audit.</p></div>` : ""}
     ${isToday ? weekGoalCard(wg) : ""}
     ${ms?.recent?.length ? `<div class="hint" role="status">🏁 <b>Neu:</b> ${ms.milestones.filter((m) => ms.recent.includes(m.id)).slice(0, 2).map((m) => esc(m.title)).join(" · ")}</div>` : ""}
     <h2>Diese Woche</h2>
@@ -201,7 +218,7 @@ async function viewToday() {
       <div class="wl">${labels}</div>
       <p class="muted small" style="margin:10px 0 0">Zahl unter dem Tag: Defizit (+) oder Überschuss (−). Gestrichelt: Ø Tagesbudget${avgBud ? " " + fmt(avgBud) + " kcal" : ""}.</p></div>
     <h2>Prognose</h2><div class="card">${fcHtml}</div>
-    <h2>Einträge am ${dm(day)}</h2><div class="card">${!isToday && d.meals.length ? '<button class="btn alt" data-copyday="1" style="margin:0 0 8px">Alle Mahlzeiten auf heute kopieren</button>' : ""}${items.length ? `<ul class="entries">${items.map(row).join("")}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
+    <h2>Einträge am ${dm(day)}</h2><div class="card">${!isToday && d.meals.length ? '<button class="btn alt" data-copyday="1" style="margin:0 0 8px">Alle Mahlzeiten auf heute kopieren</button>' : ""}${items.length ? `<ul class="entries">${entriesHtml()}</ul>` : '<p class="muted" style="margin:0">Noch nichts erfasst. Schreib es Claude oder tippe auf +.</p>'}</div>
     <button class="fab" data-add aria-label="Eintrag hinzufügen">+</button>`;
   const map = new Map(items.map((i) => [i.kind + ":" + i.id, i]));
   $("#view").onclick = async (ev) => {
@@ -210,9 +227,12 @@ async function viewToday() {
     else if (b.dataset.wk) { day = shiftDay(day, Number(b.dataset.wk)); if (day > today) day = today; show("today"); }
     else if (b.hasAttribute("data-today")) { day = null; show("today"); }
     else if (b.dataset.water) { await api("/entries/water", "POST", { ml: Number(b.dataset.water), day }).catch((er) => alert(er.message)); show("today"); }
-    else if (b.dataset.fav) { const m = map.get("meal:" + b.dataset.fav); await api("/favorites", "POST", { name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: m.fiber ?? undefined, sugar: m.sugar ?? undefined }).catch((er) => alert(er.message)); show("today"); }
+    else if (b.dataset.fav) { const m = map.get("meal:" + b.dataset.fav); await api("/favorites", "POST", { name: m.name, kcal: m.kcal, protein: m.protein, carbs: m.carbs, fat: m.fat, fiber: m.fiber ?? undefined, sugar: m.sugar ?? undefined, sat_fat: m.sat_fat ?? undefined, salt: m.salt ?? undefined }).catch((er) => alert(er.message)); show("today"); }
     else if (b.dataset.copy) { try { const r = await api("/entries/copy", "POST", { from: day, ids: [Number(b.dataset.copy)] }); toast("Mahlzeit heute eingetragen", r.batch_id); day = null; show("today"); } catch (er) { alert(er.message); } }
     else if (b.dataset.copyday) { try { const r = await api("/entries/copy", "POST", { from: day, keep_times: true }); toast(`${r.copied} Mahlzeiten auf heute kopiert (Uhrzeiten wie damals, bei Bedarf anpassen)`, r.batch_id); day = null; show("today"); } catch (er) { alert(er.message); } }
+    else if (b.dataset.calApply) { try { await api("/profile", "PUT", { activity_factor: Number(b.dataset.calApply) }); toast("Alltagsfaktor angepasst (steht im Audit)"); show("today"); } catch (er) { alert(er.message); } }
+    else if (b.hasAttribute("data-cal-later")) { await api("/calibration/dismiss", "POST", {}).catch(() => {}); show("today"); }
+    else if (b.hasAttribute("data-cal-details")) show("goal");
     else if (b.hasAttribute("data-add")) openForm("meal");
     else if (b.dataset.edit) openForm(b.dataset.edit.split(":")[0], map.get(b.dataset.edit));
     else if (b.dataset.del && confirm("Eintrag löschen?")) { const [k, id] = b.dataset.del.split(":"); await api(`/entries/${k}/${id}`, "DELETE").catch((er) => alert(er.message)); show("today"); }
@@ -220,7 +240,7 @@ async function viewToday() {
 }
 
 const FIELDS = {
-  meal: [["name", "Bezeichnung", "text"], ["kcal", "Kalorien (kcal)", "number"], ["protein", "Protein (g)", "number"], ["carbs", "Kohlenhydrate (g)", "number"], ["fat", "Fett (g)", "number"], ["fiber", "Ballaststoffe (g)", "number"], ["sugar", "Zucker (g)", "number"]],
+  meal: [["name", "Bezeichnung", "text"], ["kcal", "Kalorien (kcal)", "number"], ["protein", "Protein (g)", "number"], ["carbs", "Kohlenhydrate (g)", "number"], ["fat", "Fett (g)", "number"], ["fiber", "Ballaststoffe (g)", "number"], ["sugar", "Zucker (g)", "number"], ["sat_fat", "Ges. Fett (g)", "number"], ["salt", "Salz (g)", "number"]],
   activity: [["name", "Aktivität", "text"], ["minutes", "Dauer (min)", "number"], ["kcal", "Verbrannte kcal", "number"]],
   weight: [["kg", "Gewicht (kg)", "number"]],
   water: [["ml", "Menge (ml)", "number"]],
@@ -232,29 +252,56 @@ function openForm(kind, entry) {
     kind = k;
     dlg.innerHTML = `<form id="ef"><h3>${entry ? "Eintrag ändern" : "Eintrag hinzufügen"}</h3>
       ${entry ? "" : `<label for="k">Art</label><select id="k">${Object.entries(KINDS).map(([v, l]) => `<option value="${v}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}
-      ${k === "meal" && !entry ? '<button type="button" class="btn alt" id="scan" style="margin:8px 0 0;width:100%">Strichcode scannen</button><div id="chips" class="chipsrow"></div>' : ""}
+      ${k === "meal" && !entry ? '<button type="button" class="btn alt" id="scan" style="margin:8px 0 0;width:100%">Strichcode scannen</button><label for="fs" style="margin-top:10px">Lebensmittel suchen</label><input id="fs" type="search" autocomplete="off" maxlength="80" placeholder="z. B. Skyr, Haferflocken, Pizza"><div id="fres" aria-live="polite"></div><div id="chips" class="chipsrow"></div>' : ""}
       ${k === "meal" ? `<div class="scale" role="group" aria-label="Portion anpassen"><span class="small muted">Portion</span>${[0.5, 1, 1.5, 2].map((x) => `<button type="button" class="chip" data-scale="${x}">×${String(x).replace(".", ",")}</button>`).join("")}</div>` : ""}
       <div class="fgrid">${FIELDS[k].map(([n, l, t]) => `<div${t === "text" ? ' style="grid-column:1/-1"' : ""}><label for="f_${n}">${l}</label><input id="f_${n}" type="${t}" ${t === "number" ? 'step="any" min="0" inputmode="decimal"' : ""} ${["name", "kcal", "kg", "ml"].includes(n) ? "required" : ""} value="${esc(entry?.[n] ?? "")}"></div>`).join("")}</div>
+      ${k === "meal" ? `<label for="f_category">Kategorie</label><select id="f_category">${CATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>` : ""}
       <div class="row2"><div><label for="f_day">Datum</label><input id="f_day" type="date" value="${entry?.day ?? day}"></div>
       <div><label for="f_time">Uhrzeit</label><input id="f_time" type="time" value="${entry?.time ?? (day === cur.today.day ? cur.today.time : "12:00")}"></div></div>
       <div class="err" role="alert"></div><div class="btns"><button type="button" class="btn alt" id="cx">Abbrechen</button><button class="btn">Speichern</button></div></form>`;
     $("#k", dlg)?.addEventListener("change", (e) => draw(e.target.value));
     $("#cx", dlg).onclick = () => dlg.close();
+    const catSel = $("#f_category", dlg);
+    if (catSel) {                                                        // vorbelegt nach Uhrzeit, bis du selbst wählst
+      catSel.value = entry?.category ?? catFor($("#f_time", dlg).value || "12:00");
+      catSel.onchange = () => (catSel.dataset.touched = "1");
+      $("#f_time", dlg).addEventListener("input", (ev) => { if (!catSel.dataset.touched) catSel.value = catFor(ev.target.value || "12:00"); });
+    }
+    $("#fs", dlg)?.addEventListener("input", onSearchInput);
     $("#scan", dlg)?.addEventListener("click", () => openBarcode({ api, dlg, day: $("#f_day", dlg).value || day, time: $("#f_time", dlg).value || "12:00", onBack: () => draw("meal"), onSaved: (d) => { day = d; show("today"); } }));
     $("#ef", dlg).onsubmit = async (e) => {
       e.preventDefault();
       const body = { day: $("#f_day").value, time: $("#f_time").value };
       for (const [n, , t] of FIELDS[kind]) { const v = $("#f_" + n).value; if (v !== "") body[n] = t === "number" ? Number(v) : v; }
       if (kind === "meal" || kind === "activity") body.source = "user_exact";
+      if (kind === "meal") body.category = $("#f_category").value;
       try { await (entry ? api(`/entries/${kind}/${entry.id}`, "PUT", body) : api(`/entries/${kind}`, "POST", body)); dlg.close(); day = body.day; show("today"); }
       catch (er) { $(".err", dlg).textContent = er.message; }
     };
     if (k === "meal" && !entry) loadChips();
   };
   // Vorlagen: gestern übernehmen, um diese Uhrzeit, Rezepte, Favoriten, häufig. Antippen füllt das Formular, Menge und Uhrzeit lassen sich noch anpassen.
-  const NUTR = ["kcal", "protein", "carbs", "fat", "fiber", "sugar"];
+  const NUTR = ["kcal", "protein", "carbs", "fat", "fiber", "sugar", "sat_fat", "salt"];
   const setBase = (x) => { dlg._base = Object.fromEntries(NUTR.map((n) => [n, x[n] == null || x[n] === "" ? null : Number(x[n])])); };
   const readBase = () => Object.fromEntries(NUTR.map((n) => { const v = $("#f_" + n, dlg)?.value; return [n, v === "" || v == null ? null : Number(v)]; }));
+  // Suche: eigene Favoriten und Produkte zuerst, dann Open Food Facts. Ein Treffer führt zur Mengenwahl wie beim Strichcode.
+  let hits = [], searchTimer = 0, searchSeq = 0;
+  function onSearchInput(e) {
+    clearTimeout(searchTimer);
+    const q = e.target.value.trim(), box = $("#fres", dlg), mine = ++searchSeq;
+    if (q.length < 2) { box.innerHTML = ""; return; }
+    box.innerHTML = '<p class="muted small">Suche …</p>';
+    searchTimer = setTimeout(async () => {
+      try {
+        const r = await api("/foods/search?q=" + encodeURIComponent(q));
+        if (mine !== searchSeq || !$("#fres", dlg)) return;                    // veraltete Antwort
+        hits = [...r.products, ...r.off];
+        const favs = r.favorites.map((x) => `<button type="button" class="hit" data-fill='${esc(JSON.stringify(x))}'><b>★ ${esc(x.name)}</b><small>${fmt(x.kcal)} kcal je Portion</small></button>`).join("");
+        const list = hits.map((p, i) => `<button type="button" class="hit" data-hit="${i}"><b>${esc(p.name)}</b><small>${p.brand ? esc(p.brand) + " · " : ""}${p.origin === "user" ? "eigenes Produkt · " : ""}${fmt(p.per100.kcal)} kcal je 100 ${p.unit}${p.complete ? "" : " · unvollständig"}</small></button>`).join("");
+        box.innerHTML = (favs || list ? `<div class="hits">${favs}${list}</div>` : '<p class="muted small">Nichts gefunden.</p>') + (r.off_error ? `<p class="small muted">${esc(r.off_error)}</p>` : "") + (r.off.length ? '<p class="small muted">Online-Daten: Open Food Facts (ODbL), Angaben ohne Gewähr.</p>' : "");
+      } catch (er) { if (mine === searchSeq && $("#fres", dlg)) $("#fres", dlg).innerHTML = `<p class="small" role="alert">${esc(er.message)}</p>`; }
+    }, 450);
+  }
   async function loadChips() {
     const [fav, sug, rec] = await Promise.all([api("/favorites").catch(() => null), api("/suggestions").catch(() => null), api("/recipes").catch(() => null)]);
     const box = $("#chips", dlg); if (!box) return;
@@ -266,13 +313,20 @@ function openForm(kind, entry) {
       + grp("Rezepte (1 Portion)", (rec?.recipes ?? []).slice(0, 8).map((r) => chip({ name: r.name, ...r.per_portion }, "🍲 ")))
       + grp("Favoriten", (fav?.favorites ?? []).slice(0, 8).map((x) => chip(x, "★ ")))
       + grp("Häufig gegessen", (fav?.frequent ?? []).slice(0, 6).map((x) => chip(x)));
-    box.onclick = async (e) => {
+    box.onclick = chipClick;
+    async function chipClick(e) {
       const yb = e.target.closest("[data-yday]");
       if (yb) { yb.disabled = true; try { const r = await api("/entries/copy", "POST", { from: yb.dataset.yday, keep_times: true }); dlg.close(); toast(`${r.copied} Mahlzeiten von gestern übernommen (Uhrzeiten wie gestern, bei Bedarf anpassen)`, r.batch_id); day = null; show("today"); } catch (er) { yb.disabled = false; alert(er.message); } return; }
       const b = e.target.closest("[data-fill]"); if (!b) return;
       const x = JSON.parse(b.dataset.fill);
       for (const n of ["name", ...NUTR]) { const el = $("#f_" + n, dlg); if (el) el.value = x[n] ?? ""; }
       setBase(x);
+    }
+    const fres = $("#fres", dlg);
+    if (fres) fres.onclick = (e) => {
+      const h = e.target.closest("[data-hit]");
+      if (h) { openBarcode({ api, dlg, product: hits[Number(h.dataset.hit)], day: $("#f_day", dlg).value || day, time: $("#f_time", dlg).value || "12:00", onBack: () => draw("meal"), onSaved: (d) => { day = d; show("today"); } }); return; }
+      if (e.target.closest("[data-fill]")) chipClick(e);
     };
   }
   dlg.oninput = (e) => { if (e.target.id?.startsWith("f_")) dlg._base = null; };      // von Hand geändert: nächste Skalierung geht von den neuen Werten aus
@@ -280,7 +334,7 @@ function openForm(kind, entry) {
     const b = e.target.closest("[data-scale]"); if (!b) return;
     if (!dlg._base) setBase(readBase());
     const f = Number(b.dataset.scale);
-    for (const n of NUTR) { const el = $("#f_" + n, dlg), v = dlg._base[n]; if (el && v != null) el.value = n === "kcal" ? Math.round(v * f) : Math.round(v * f * 10) / 10; }
+    for (const n of NUTR) { const el = $("#f_" + n, dlg), v = dlg._base[n]; if (el && v != null) el.value = n === "kcal" ? Math.round(v * f) : n === "salt" ? Math.round(v * f * 100) / 100 : Math.round(v * f * 10) / 10; }
     dlg.querySelectorAll("[data-scale]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   };
   dlg.addEventListener("close", () => { dlg.oninput = dlg.onclick = null; dlg._base = null; }, { once: true });
@@ -378,6 +432,7 @@ async function viewGoal(saved) {
       <div class="row2">${inp("gk", "Zielgewicht (kg)", "number", u.goal_kg, 'step="any" min="30"')}${inp("gd", "Zieldatum", "date", u.goal_date)}</div>
       <div class="row2">${inp("pp", "Protein (g pro kg)", "number", u.protein_per_kg, 'step="any" min="0.5" max="4"')}${inp("fp", "Fett (% der Kalorien)", "number", u.fat_pct, 'min="10" max="60"')}</div>
       <div class="row2">${inp("wg", "Wasserziel (ml)", "number", u.water_goal_ml, 'min="500" max="10000" step="50"')}${inp("fg", "Ballaststoffziel (g)", "number", u.fiber_goal_g, 'min="5" max="100"')}</div>
+      <div class="row2">${inp("sg", "Salz höchstens (g)", "number", u.salt_goal_g, 'min="1" max="30" step="0.5"')}<div></div></div>
       ${inp("tz", "Zeitzone", "text", u.tz)}
       <div class="err" role="alert">${saved ? '<span class="good">Gespeichert.</span>' : ""}</div><button class="btn">Speichern</button></form>
     <h2>Dein Plan</h2><div class="card">${p.target_kcal == null ? '<p class="muted" style="margin:0">Sobald Profil und ein Gewicht vorhanden sind, erscheint hier der Plan.</p>' : `
@@ -398,7 +453,7 @@ async function viewGoal(saved) {
     e.preventDefault();
     const num = (id) => ($("#" + id).value === "" ? undefined : Number($("#" + id).value));
     try {
-      await api("/profile", "PUT", { sex: $("#sex").value || undefined, height_cm: num("h"), birth_year: num("by"), activity_factor: num("af"), goal_kg: num("gk") ?? null, goal_date: $("#gd").value || null, protein_per_kg: num("pp"), fat_pct: num("fp"), tz: $("#tz").value || undefined, water_goal_ml: num("wg"), fiber_goal_g: num("fg") });
+      await api("/profile", "PUT", { sex: $("#sex").value || undefined, height_cm: num("h"), birth_year: num("by"), activity_factor: num("af"), goal_kg: num("gk") ?? null, goal_date: $("#gd").value || null, protein_per_kg: num("pp"), fat_pct: num("fp"), tz: $("#tz").value || undefined, water_goal_ml: num("wg"), fiber_goal_g: num("fg"), salt_goal_g: num("sg") });
       show("goal", true);
     } catch (er) { $(".err").textContent = er.message; }
   };

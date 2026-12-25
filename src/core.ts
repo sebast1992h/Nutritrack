@@ -13,12 +13,12 @@ const defaultActor = (source: "pwa" | "mcp" | "system" = "pwa"): Actor => ({
 export type User = {
   id: number; email: string; tz: string; sex: string | null; height_cm: number | null;
   birth_year: number | null; activity_factor: number; goal_kg: number | null; goal_date: string | null;
-  protein_per_kg: number; fat_pct: number; water_goal_ml: number; fiber_goal_g: number;
+  protein_per_kg: number; fat_pct: number; water_goal_ml: number; fiber_goal_g: number; salt_goal_g: number;
 };
 type Row = Record<string, any>;
 
 export const getUser = (id: number) =>
-  get<User>("SELECT id,email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g FROM users WHERE id=$1", [id]);
+  get<User>("SELECT id,email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g,salt_goal_g FROM users WHERE id=$1", [id]);
 
 // ---------- Zeit ----------
 export const validTz = (tz: string) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } };
@@ -38,7 +38,11 @@ const n = (max: number) => z.number().min(0).max(max);
 const mealSrc = z.enum(["user_exact", "llm_estimate", "barcode"]).default("llm_estimate");
 const actSrc = z.enum(["user_exact", "llm_estimate", "apple_health"]).default("llm_estimate");
 const when = { day: D.optional(), time: T.optional() };
-export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), source: mealSrc, note: z.string().max(500).optional() });
+// Kategorien: feste vier, vorbelegt nach Uhrzeit (Frühstück 04:00–10:29, Mittag 10:30–14:29, Abend 17:00–21:29, sonst Snack)
+export const CATEGORIES = ["fruehstueck", "mittag", "abend", "snack"] as const;
+export const CATEGORY_LABEL: Record<(typeof CATEGORIES)[number], string> = { fruehstueck: "Frühstück", mittag: "Mittagessen", abend: "Abendessen", snack: "Snacks" };
+export const categoryFor = (time: string): (typeof CATEGORIES)[number] => (time >= "04:00" && time < "10:30" ? "fruehstueck" : time >= "10:30" && time < "14:30" ? "mittag" : time >= "17:00" && time < "21:30" ? "abend" : "snack");
+export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), sat_fat: n(500).optional(), salt: n(100).optional(), category: z.enum(CATEGORIES).optional(), source: mealSrc, note: z.string().max(500).optional() });
 export const Activity = z.object({ ...when, name: z.string().min(1).max(200), minutes: n(1440).optional(), kcal: n(10000), source: actSrc });
 export const Weight = z.object({ ...when, kg: z.number().min(20).max(400) });
 export const Water = z.object({ ...when, ml: z.number().min(1).max(5000) });
@@ -59,11 +63,12 @@ export const Profile = z.object({
   fat_pct: z.number().min(10).max(60).optional(),
   water_goal_ml: z.number().min(500).max(10000).optional(),
   fiber_goal_g: z.number().min(5).max(100).optional(),
+  salt_goal_g: z.number().min(1).max(30).optional(),
 });
 
 // ---------- Einträge ----------
 export const TBL = {
-  meal: { t: "meals", f: ["day", "time", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "source", "note"] },
+  meal: { t: "meals", f: ["day", "time", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "sat_fat", "salt", "category", "source", "note"] },
   activity: { t: "activities", f: ["day", "time", "name", "minutes", "kcal", "source"] },
   weight: { t: "weights", f: ["day", "time", "kg"] },
   water: { t: "water", f: ["day", "time", "ml"] },
@@ -77,6 +82,7 @@ export async function addEntry(u: User, kind: Kind, input: unknown, via: string,
   const now = nowIn(u.tz);
   d.time ??= !d.day || d.day === now.day ? now.time : "12:00";
   d.day ??= now.day;
+  if (kind === "meal") d.category ??= categoryFor(d.time);
   const { t, f } = TBL[kind];
   const cols = f.filter((k) => d[k] !== undefined);
   const placeholders = cols.map((_, i) => `$${i + 3}`).join(",");
@@ -211,7 +217,7 @@ export async function daySummary(u: User, day?: string) {
   const meals = await all<Row>("SELECT m.*, EXISTS(SELECT 1 FROM favorites f WHERE f.user_id=m.user_id AND LOWER(f.name)=LOWER(m.name)) AS is_fav FROM meals m WHERE m.user_id=$1 AND m.day=$2 ORDER BY m.time,m.id", [u.id, day]);
   const acts = await q("activities"), wts = await q("weights"), waters = await q("water");
   const sum = (a: Row[], k: string) => a.reduce((s, x) => s + (x[k] ?? 0), 0);
-  const eaten = { kcal: rnd(sum(meals, "kcal"))!, protein: rnd(sum(meals, "protein"), 1)!, carbs: rnd(sum(meals, "carbs"), 1)!, fat: rnd(sum(meals, "fat"), 1)!, fiber: rnd(sum(meals, "fiber"), 1)!, sugar: rnd(sum(meals, "sugar"), 1)! };
+  const eaten = { kcal: rnd(sum(meals, "kcal"))!, protein: rnd(sum(meals, "protein"), 1)!, carbs: rnd(sum(meals, "carbs"), 1)!, fat: rnd(sum(meals, "fat"), 1)!, fiber: rnd(sum(meals, "fiber"), 1)!, sugar: rnd(sum(meals, "sugar"), 1)!, sat_fat: rnd(sum(meals, "sat_fat"), 1)!, salt: rnd(sum(meals, "salt"), 1)! };
   const burned = rnd(sum(acts, "kcal"))!;
   const tr = await trend(u, day);
   const kg = tr.at(day);
@@ -221,7 +227,8 @@ export async function daySummary(u: User, day?: string) {
   const budget = plan.target_kcal == null ? null : plan.target_kcal + burned;
   return {
     day, today: now, weight_kg: wts.length ? wts.at(-1)!.kg : null, trend_kg: rnd(kg, 1),
-    eaten, water_ml: rnd(sum(waters, "ml"))!, water_goal_ml: u.water_goal_ml, fiber_goal_g: u.fiber_goal_g, burned_kcal: burned, bmr: rnd(bmr), tdee: base == null ? null : Math.round(base + burned),
+    eaten, water_ml: rnd(sum(waters, "ml"))!, water_goal_ml: u.water_goal_ml, fiber_goal_g: u.fiber_goal_g, salt_goal_g: u.salt_goal_g, sat_fat_max_g: plan.target_kcal == null ? null : Math.round((plan.target_kcal * 0.1) / 9),
+    salt_known: meals.length ? Math.round((100 * meals.filter((x) => x.salt != null).length) / meals.length) : null, burned_kcal: burned, bmr: rnd(bmr), tdee: base == null ? null : Math.round(base + burned),
     deficit_kcal: base == null || !meals.length ? null : Math.round(base + burned - eaten.kcal), // nur an Tagen mit Mahlzeiten
     budget_kcal: budget, remaining_kcal: budget == null ? null : budget - eaten.kcal, plan,
     meals: meals.map((x) => strip("meal", x)), activities: acts.map((x) => strip("activity", x)), weights: wts.map((x) => strip("weight", x)), waters: waters.map((x) => strip("water", x)),
@@ -237,7 +244,7 @@ export async function series(u: User, from: string, to: string) {
   if (diffDays(from, to) > 800) from = addDays(to, -800);
   const tr = await trend(u, to);
   const agg = async (sql: string) => new Map((await all<Row>(sql, [u.id, from, to])).map((r) => [r.day, r]));
-  const meals = await agg("SELECT day, SUM(kcal)::float kcal, SUM(protein)::float protein, SUM(carbs)::float carbs, SUM(fat)::float fat, SUM(fiber)::float fiber, SUM(sugar)::float sugar FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
+  const meals = await agg("SELECT day, SUM(kcal)::float kcal, SUM(protein)::float protein, SUM(carbs)::float carbs, SUM(fat)::float fat, SUM(fiber)::float fiber, SUM(sugar)::float sugar, SUM(sat_fat)::float sat_fat, SUM(salt)::float salt FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
   const acts = await agg("SELECT day, SUM(kcal)::float kcal FROM activities WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
   const waters = await agg("SELECT day, SUM(ml)::float ml FROM water WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
   const rows = []; let cum = 0, cumT = 0; const today = nowIn(u.tz).day;
@@ -249,7 +256,7 @@ export async function series(u: User, from: string, to: string) {
     const soll = u.goal_kg != null && u.goal_date && plan.days_left != null && plan.days_left > 0 ? plan.required_deficit_kcal : null;
     const deficit = m && tdee != null && d !== today ? tdee - m.kcal : null; // der laufende Tag zählt nicht, sein Defizit wäre unvollständig
     if (deficit != null) { cum += deficit; if (soll != null) cumT += soll; }
-    rows.push({ day: d, weight: rnd(o?.w, 1), trend: rnd(o?.t, 2), kcal: rnd(m?.kcal), protein: rnd(m?.protein, 1), carbs: rnd(m?.carbs, 1), fat: rnd(m?.fat, 1), fiber: rnd(m?.fiber, 1), sugar: rnd(m?.sugar, 1), water: rnd(waters.get(d)?.ml),
+    rows.push({ day: d, weight: rnd(o?.w, 1), trend: rnd(o?.t, 2), kcal: rnd(m?.kcal), protein: rnd(m?.protein, 1), carbs: rnd(m?.carbs, 1), fat: rnd(m?.fat, 1), fiber: rnd(m?.fiber, 1), sugar: rnd(m?.sugar, 1), sat_fat: rnd(m?.sat_fat, 1), salt: rnd(m?.salt, 1), water: rnd(waters.get(d)?.ml),
       burned: burned ? rnd(burned) : null, tdee: rnd(tdee), budget: rnd(budget), deficit: rnd(deficit), cum_deficit: Math.round(cum), target_deficit: soll, cum_target: soll != null || cumT !== 0 ? Math.round(cumT) : null });
   }
   return rows;
@@ -299,8 +306,8 @@ export async function forecast(u: User) {
 }
 
 // ---------- Favoriten und häufige Mahlzeiten ----------
-export const Favorite = z.object({ name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional() });
-const FAVCOLS = "id,name,kcal,protein,carbs,fat,fiber,sugar,uses,last_used";
+export const Favorite = z.object({ name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), sat_fat: n(500).optional(), salt: n(100).optional() });
+const FAVCOLS = "id,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt,uses,last_used";
 export async function saveFavorite(u: User, input: unknown, actor?: Actor) {
   const f = Favorite.parse(input);
   let before: Row | null = null, after: Row | null = null, entityId: number | undefined;
@@ -313,14 +320,14 @@ export async function saveFavorite(u: User, input: unknown, actor?: Actor) {
       if(existing){
         favoriteAction="update";
         before={...existing};
-        await client.query("UPDATE favorites SET name=$1,kcal=$2,protein=$3,carbs=$4,fat=$5,fiber=$6,sugar=$7 WHERE id=$8",
-          [f.name,f.kcal,f.protein,f.carbs,f.fat,f.fiber??null,f.sugar??null,existing.id]);
+        await client.query("UPDATE favorites SET name=$1,kcal=$2,protein=$3,carbs=$4,fat=$5,fiber=$6,sugar=$7,sat_fat=$8,salt=$9 WHERE id=$10",
+          [f.name,f.kcal,f.protein,f.carbs,f.fat,f.fiber??null,f.sugar??null,f.sat_fat??null,f.salt??null,existing.id]);
         after=(await client.query("SELECT * FROM favorites WHERE id=$1",[existing.id])).rows[0];
         entityId=existing.id;
       }else{
         favoriteAction="create";
-        const r=await client.query("INSERT INTO favorites(user_id,name,kcal,protein,carbs,fat,fiber,sugar) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-          [u.id,f.name,f.kcal,f.protein,f.carbs,f.fat,f.fiber??null,f.sugar??null]);
+        const r=await client.query("INSERT INTO favorites(user_id,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+          [u.id,f.name,f.kcal,f.protein,f.carbs,f.fat,f.fiber??null,f.sugar??null,f.sat_fat??null,f.salt??null]);
         after={...r.rows[0]};
         entityId=r.rows[0].id;
       }
@@ -358,7 +365,7 @@ export async function findFavorite(u: User, name: string) {
 }
 export async function logFavorite(u: User, name: string, portions = 1, day?: string, time?: string, via = "mcp", actor?: Actor) {
   const f = await findFavorite(u, name), k = portions, m = (v: number | null) => (v == null ? undefined : rnd(v * k, 1));
-  const added = await addEntry(u, "meal", { day, time, name: k === 1 ? f.name : `${f.name} (${k}x)`, kcal: rnd(f.kcal * k, 1), protein: m(f.protein), carbs: m(f.carbs), fat: m(f.fat), fiber: m(f.fiber), sugar: m(f.sugar), source: "user_exact" }, via, actor);
+  const added = await addEntry(u, "meal", { day, time, name: k === 1 ? f.name : `${f.name} (${k}x)`, kcal: rnd(f.kcal * k, 1), protein: m(f.protein), carbs: m(f.carbs), fat: m(f.fat), fiber: m(f.fiber), sugar: m(f.sugar), sat_fat: m(f.sat_fat), salt: m(f.salt), source: "user_exact" }, via, actor);
   await execute("UPDATE favorites SET uses=uses+1,last_used=$1 WHERE id=$2", [nowIn(u.tz).day, f.id]);
   return added;
 }
@@ -367,7 +374,7 @@ export async function frequentMeals(u: User, limit = 8, sinceDays = 90) {
   return await all<Row>(`SELECT MIN(name) AS name, COUNT(*) AS times, ROUND(AVG(kcal)::numeric)::int AS kcal,
       ROUND(AVG(protein)::numeric,1)::float AS protein, ROUND(AVG(carbs)::numeric,1)::float AS carbs,
       ROUND(AVG(fat)::numeric,1)::float AS fat, ROUND(AVG(fiber)::numeric,1)::float AS fiber,
-      ROUND(AVG(sugar)::numeric,1)::float AS sugar, MAX(day) AS last_day
+      ROUND(AVG(sugar)::numeric,1)::float AS sugar, ROUND(AVG(sat_fat)::numeric,1)::float AS sat_fat, ROUND(AVG(salt)::numeric,2)::float AS salt, MAX(day) AS last_day
     FROM meals WHERE user_id=$1 AND day>= $2 AND LOWER(name) NOT IN (SELECT LOWER(name) FROM favorites WHERE user_id=$3)
     GROUP BY LOWER(name) HAVING COUNT(*)>=2 ORDER BY times DESC, last_day DESC LIMIT $4`,
     [u.id, addDays(nowIn(u.tz).day, -sinceDays), u.id, limit]);

@@ -27,19 +27,19 @@ const plain = (v: unknown) => (v instanceof Date ? v.toISOString() : v !== null 
 
 export async function exportAll(u: User) {
   const q = (sql: string) => all<Record<string, unknown>>(sql, [u.id]);
-  const user = (await get<Record<string, unknown>>("SELECT email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g,health_workouts,health_water,remind_at,created_at FROM users WHERE id=$1", [u.id]))!;
+  const user = (await get<Record<string, unknown>>("SELECT email,tz,sex,height_cm,birth_year,activity_factor,goal_kg,goal_date,protein_per_kg,fat_pct,water_goal_ml,fiber_goal_g,salt_goal_g,health_workouts,health_water,remind_at,created_at FROM users WHERE id=$1", [u.id]))!;
   const T = (name: string, rows: Record<string, unknown>[], cols?: string[]): Table => ({ name, rows, cols: cols ?? Object.keys(rows[0] ?? {}) });
   const products = (await q("SELECT barcode,data,updated_at FROM user_products WHERE user_id=$1 ORDER BY barcode")).map((r: any) => ({ barcode: r.barcode, name: r.data?.name, brand: r.data?.brand, unit: r.data?.unit, serving: r.data?.serving, ...Object.fromEntries(Object.entries(r.data?.per100 ?? {}).map(([k, v]) => ["per100_" + k, v])), updated_at: r.updated_at }));
   const recipes = (await q("SELECT id,name,portions,items FROM recipes WHERE user_id=$1 ORDER BY id")).map((r: any) => ({ ...r, kcal_per_portion: nutrition(r.items, r.portions).per_portion.kcal }));
   const tables: Table[] = [
-    T("meals", await q("SELECT id,day,time,name,kcal,protein,carbs,fat,fiber,sugar,source,note,via FROM meals WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "source", "note", "via"]),
+    T("meals", await q("SELECT id,day,time,category,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt,source,note,via FROM meals WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "category", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "sat_fat", "salt", "source", "note", "via"]),
     T("activities", await q("SELECT id,day,time,name,minutes,kcal,source,via FROM activities WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "name", "minutes", "kcal", "source", "via"]),
     T("weights", await q("SELECT id,day,time,kg,via FROM weights WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "kg", "via"]),
     T("water", await q("SELECT id,day,time,ml,via FROM water WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "ml", "via"]),
     T("measurements", await q("SELECT id,day,time,site,cm FROM measurements WHERE user_id=$1 ORDER BY day,time,id"), ["id", "day", "time", "site", "cm"]),
     T("recipes", recipes, ["id", "name", "portions", "kcal_per_portion", "items"]),
-    T("favorites", await q("SELECT id,name,kcal,protein,carbs,fat,fiber,sugar,uses,last_used FROM favorites WHERE user_id=$1 ORDER BY id"), ["id", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "uses", "last_used"]),
-    T("products", products, ["barcode", "name", "brand", "unit", "serving", "per100_kcal", "per100_protein", "per100_carbs", "per100_fat", "per100_fiber", "per100_sugar", "updated_at"]),
+    T("favorites", await q("SELECT id,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt,uses,last_used FROM favorites WHERE user_id=$1 ORDER BY id"), ["id", "name", "kcal", "protein", "carbs", "fat", "fiber", "sugar", "sat_fat", "salt", "uses", "last_used"]),
+    T("products", products, ["barcode", "name", "brand", "unit", "serving", "per100_kcal", "per100_protein", "per100_carbs", "per100_fat", "per100_fiber", "per100_sugar", "per100_sat_fat", "per100_salt", "updated_at"]),
     T("audit", await q("SELECT id,created_at,actor_type,actor_name,source,action,entity_type,entity_id,batch_id,summary,status,undone_at,before_data,after_data FROM audit_events WHERE user_id=$1 ORDER BY id"), ["id", "created_at", "actor_type", "actor_name", "source", "action", "entity_type", "entity_id", "batch_id", "summary", "status", "undone_at", "before_data", "after_data"]),
   ];
   const tokens = await q("SELECT name,scope,created_at,expires_at,last_used FROM api_tokens WHERE user_id=$1 ORDER BY id");   // ohne Token-Hashes

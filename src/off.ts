@@ -1,7 +1,7 @@
 // Barcode-Produktsuche über Open Food Facts (ODbL). Reihenfolge: eigene Produkte, globaler Cache, dann Open Food Facts.
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { get, execute } from "./db.ts";
+import { get, all, execute } from "./db.ts";
 import * as auth from "./auth.ts";
 
 const BASE = process.env.OFF_BASE ?? "https://world.openfoodfacts.org";
@@ -30,13 +30,15 @@ export function normalizeBarcode(code: string) {
 }
 
 // ---------- Produktmodell ----------
-export const Per100 = z.object({ kcal: z.number().min(0).max(1000).nullable(), protein: z.number().min(0).max(100).nullable(), carbs: z.number().min(0).max(100).nullable(), fat: z.number().min(0).max(100).nullable(), fiber: z.number().min(0).max(100).nullable(), sugar: z.number().min(0).max(100).nullable() });
+export const Per100 = z.object({ kcal: z.number().min(0).max(1000).nullable(), protein: z.number().min(0).max(100).nullable(), carbs: z.number().min(0).max(100).nullable(), fat: z.number().min(0).max(100).nullable(), fiber: z.number().min(0).max(100).nullable(), sugar: z.number().min(0).max(100).nullable(), sat_fat: z.number().min(0).max(100).nullish(), salt: z.number().min(0).max(100).nullish() });
 export const UserProduct = z.object({
   barcode: z.string(), name: z.string().min(1).max(200), brand: z.string().max(120).nullish(), unit: z.enum(["g", "ml"]).default("g"),
   per100: Per100, serving: z.number().min(1).max(5000).nullish(),
 });
 export type Product = { barcode: string; name: string; brand: string | null; unit: "g" | "ml"; per100: z.infer<typeof Per100>; serving: number | null; complete: boolean; warnings: string[]; origin: "user" | "off" };
 
+// Fremde Texte (Open Food Facts ist offen editierbar): Steuerzeichen und Zeilenumbrüche raus, bevor sie in App, Chat oder Modell-Kontext gelangen
+const clean = (v: unknown) => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
 const num = (v: unknown) => { const x = typeof v === "string" ? Number(v.replace(",", ".")) : typeof v === "number" ? v : NaN; return Number.isFinite(x) ? x : null; };
 const r1 = (x: number | null) => (x == null ? null : Math.round(x * 10) / 10);
 
@@ -57,18 +59,18 @@ export function mapOff(code: string, raw: any): Product | null {
   const p = raw?.product;
   if (!p || typeof p !== "object") return null;
   const n = p.nutriments && typeof p.nutriments === "object" ? p.nutriments : {};
-  const name = String(p.product_name_de || p.product_name || "").trim().slice(0, 200);
+  const name = clean(p.product_name_de || p.product_name).slice(0, 200);
   if (!name) return null;
   const kj = num(n["energy-kj_100g"]);
   const kcal = num(n["energy-kcal_100g"]) ?? (kj != null ? kj / 4.184 : null);
-  const per100 = { kcal: r1(kcal), protein: r1(num(n["proteins_100g"])), carbs: r1(num(n["carbohydrates_100g"])), fat: r1(num(n["fat_100g"])), fiber: r1(num(n["fiber_100g"])), sugar: r1(num(n["sugars_100g"])) };
+  const per100 = { kcal: r1(kcal), protein: r1(num(n["proteins_100g"])), carbs: r1(num(n["carbohydrates_100g"])), fat: r1(num(n["fat_100g"])), fiber: r1(num(n["fiber_100g"])), sugar: r1(num(n["sugars_100g"])), sat_fat: r1(num(n["saturated-fat_100g"])), salt: r1(num(n["salt_100g"]) ?? (num(n["sodium_100g"]) != null ? num(n["sodium_100g"])! * 2.5 : null)) };
   const parsed = Per100.safeParse(per100);
-  const safe = parsed.success ? parsed.data : { kcal: null, protein: null, carbs: null, fat: null, fiber: null, sugar: null };
+  const safe = parsed.success ? parsed.data : { kcal: null, protein: null, carbs: null, fat: null, fiber: null, sugar: null, sat_fat: null, salt: null };
   const { complete, warnings } = checkProduct(safe);
   if (!parsed.success) warnings.unshift("Die Nährwertdaten enthalten unplausible Werte und wurden verworfen.");
   const unit = /\d\s*(ml|cl|l)\b/i.test(String(p.quantity ?? p.serving_size ?? "")) ? "ml" : "g";
   const sv = num(p.serving_quantity);
-  return { barcode: code, name, brand: String(p.brands ?? "").split(",")[0].trim().slice(0, 120) || null, unit, per100: safe, serving: sv != null && sv >= 1 && sv <= 5000 ? sv : null, complete: complete && parsed.success, warnings, origin: "off" };
+  return { barcode: code, name, brand: clean(String(p.brands ?? "").split(",")[0]).slice(0, 120) || null, unit, per100: safe, serving: sv != null && sv >= 1 && sv <= 5000 ? sv : null, complete: complete && parsed.success, warnings, origin: "off" };
 }
 
 // ---------- Abruf ----------
@@ -125,6 +127,47 @@ export const deleteUserProduct = (userId: number, rawCode: string) => execute("D
 export function mealFor(p: Product, amount: number) {
   if (!p.complete) throw new ProductError(422, "Die Produktdaten sind unvollständig. Bitte die Werte zuerst prüfen und speichern.");
   if (!(amount > 0 && amount <= 5000)) throw new ProductError(400, "Menge muss zwischen 1 und 5000 liegen");
-  const k = amount / 100, m = (v: number | null) => (v == null ? undefined : Math.round(v * k * 10) / 10);
-  return { name: `${p.name}${p.brand ? " (" + p.brand + ")" : ""}`.slice(0, 200), kcal: Math.round(p.per100.kcal! * k), protein: m(p.per100.protein), carbs: m(p.per100.carbs), fat: m(p.per100.fat), fiber: m(p.per100.fiber), sugar: m(p.per100.sugar), source: "barcode" as const, note: `EAN ${p.barcode}, ${amount} ${p.unit}` };
+  const k = amount / 100, m = (v: number | null) => (v == null ? undefined : Math.round(v * k * 10) / 10), m2 = (v: number | null) => (v == null ? undefined : Math.round(v * k * 100) / 100);
+  return { name: `${p.name}${p.brand ? " (" + p.brand + ")" : ""}`.slice(0, 200), kcal: Math.round(p.per100.kcal! * k), protein: m(p.per100.protein), carbs: m(p.per100.carbs), fat: m(p.per100.fat), fiber: m(p.per100.fiber), sugar: m(p.per100.sugar), sat_fat: m(p.per100.sat_fat ?? null), salt: m2(p.per100.salt ?? null), source: "barcode" as const, note: `EAN ${p.barcode}, ${amount} ${p.unit}` };
+}
+
+// ---------- Textsuche ----------
+// Reihenfolge: eigene Favoriten, eigene Produkte, dann Open Food Facts (Ergebnisse einen Tag lang zwischengespeichert, OFF erlaubt nur wenige Suchen pro Minute).
+const SEARCH_TTL = 864e5, SEARCH_BODY = 1024 * 1024;
+const esc = (s: string) => s.replace(/[\\%_]/g, "\\$&");
+export async function searchFoods(userId: number, rawQuery: string) {
+  const q = clean(rawQuery).slice(0, 80);
+  if (q.length < 2) throw new ProductError(400, "Bitte mindestens 2 Zeichen eingeben");
+  const like = `%${esc(q)}%`;
+  const favorites = await all<any>("SELECT id,name,kcal,protein,carbs,fat,fiber,sugar,sat_fat,salt FROM favorites WHERE user_id=$1 AND name ILIKE $2 ORDER BY uses DESC, name LIMIT 5", [userId, like]);
+  const mine = (await all<{ barcode: string; data: any }>("SELECT barcode,data FROM user_products WHERE user_id=$1 AND data->>'name' ILIKE $2 ORDER BY updated_at DESC LIMIT 5", [userId, like]))
+    .map((r) => { const c = checkProduct(r.data.per100); return { ...r.data, barcode: r.barcode, serving: r.data.serving ?? null, brand: r.data.brand ?? null, complete: c.complete, warnings: c.warnings, origin: "user" } as Product; });
+  const out: { favorites: any[]; products: Product[]; off: Product[]; off_error: string | null } = { favorites, products: mine, off: [], off_error: null };
+  if (!offEnabled()) { out.off_error = "Die Suche in Open Food Facts ist nicht eingerichtet (OFF_CONTACT fehlt)."; return out; }
+  const key = "q:" + q.toLowerCase().replace(/\s+/g, " ");
+  const hit = await get<{ data: Product[]; fetched_at: number }>("SELECT data,fetched_at FROM product_cache WHERE barcode=$1", [key]);
+  if (hit && Date.now() - Number(hit.fetched_at) < SEARCH_TTL) { out.off = hit.data; return out; }
+  if (await auth.over("off:search", 8, 6e4)) { out.off_error = "Die Online-Suche ist gerade ausgelastet. Bitte in einer Minute erneut versuchen."; return out; }
+  try {
+    const url = `${BASE}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=20&lc=de&sort_by=unique_scans_n&fields=${FIELDS}`;
+    const res = await fetch(url, { headers: { "user-agent": `Nutritrack/${VERSION} (${CONTACT})`, accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > SEARCH_BODY) throw new Error("Antwort zu groß");
+    const raw = JSON.parse(Buffer.from(buf).toString("utf8"));
+    const list = Array.isArray(raw?.products) ? raw.products : [];
+    const seen = new Set<string>();
+    for (const p of list) {
+      const code = String(p?.code ?? "");
+      if (!/^\d{8,14}$/.test(code) || seen.has(code)) continue;
+      const m = mapOff(code, { product: p });
+      if (m && m.per100.kcal != null) { seen.add(code); out.off.push(m); }
+      if (out.off.length >= 15) break;
+    }
+    await execute(`INSERT INTO product_cache(barcode,found,data,fetched_at) VALUES($1,$2,$3,$4) ON CONFLICT(barcode) DO UPDATE SET found=$2,data=$3,fetched_at=$4`, [key, out.off.length > 0, JSON.stringify(out.off), Date.now()]);
+  } catch (e) {
+    console.error("Open-Food-Facts-Suche fehlgeschlagen:", (e as Error).message);          // Details nur ins Log
+    out.off_error = "Die Online-Suche ist gerade nicht erreichbar. Eigene Treffer und Favoriten funktionieren weiter.";
+  }
+  return out;
 }

@@ -1,4 +1,4 @@
-const SHELL = "nutritrack-shell-v11", DATA = "nutritrack-data-v3";
+const SHELL = "nutritrack-shell-v13", DATA = "nutritrack-data-v3";
 const FILES = ["/", "/app.js", "/chat.js", "/report.js", "/barcode.js", "/scanner.js", "/health.js", "/coach.js", "/telegram.js", "/plus.js", "/review.js", "/style.css", "/manifest.webmanifest", "/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== SHELL && k !== DATA).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
