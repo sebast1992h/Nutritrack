@@ -91,6 +91,8 @@ Die Zugangsdaten können in `.env` über `POSTGRES_USER`, `POSTGRES_PASSWORD` un
 | `frequent_meals` | Oft gegessene Mahlzeiten, die noch keine Favoriten sind |
 | `get_day_summary` | Tagesbilanz mit allen Einträgen und IDs |
 | `get_progress` | Trend, Ø-Defizit 7 Tage, Prognose zum Zielgewicht, Zielplan, fehlende Profilfelder |
+| `get_report` | Auswertung für Woche, Monat oder frei gewählten Zeitraum mit Vorperiode, Top-Lebensmitteln und Tageszeiten |
+| `lookup_product` / `log_product` | Verpacktes Produkt per Strichcode nachschlagen (eigene Produkte, Open Food Facts) und mit Menge eintragen |
 | `set_goal` | Zielgewicht/-datum und Profil |
 | `update_entry` / `delete_entry` | Korrigieren und Löschen per ID |
 
@@ -120,11 +122,29 @@ public/        PWA ohne Build-Schritt (Vanilla JS, SVG-Diagramm, Service Worker)
 
 Node führt die TypeScript-Dateien direkt aus (Type Stripping), es gibt keinen Build-Schritt. Datenbanken aus Version 0.1 werden beim Start automatisch migriert.
 
+## Auswertung, Strichcode und Apple Health
+
+**Auswertung** (Tab Verlauf, Umschalter „Diagramm / Auswertung“): Woche (Mo bis So), Kalendermonat oder 90 Tage, jeweils mit Vorperiode und Differenz. Enthält Ø Kalorien und Makros, Erfassungsquote, Tage im Budget, Wasser- und Ballaststoffziel, Defizit, Training, Gewichtstrend, Top-Lebensmittel und Kalorien nach Tageszeit. Export als PDF und als CSV (Semikolon, Dezimalkomma, UTF-8 mit BOM für Excel; Zellen mit `=`, `+`, `-`, `@` am Anfang werden entschärft). Der laufende Tag zählt nicht in Durchschnitte und Defizit.
+
+**Strichcode** (Eintrag hinzufügen, „Strichcode scannen“): Die Kamera liest EAN-13, EAN-8 und UPC-A (Prüfziffer wird geprüft, ein Code muss in zwei Bildern gleich erkannt werden). Safari/iOS hat keinen eingebauten `BarcodeDetector`, deshalb liegt ein selbst gehostetes ZXing-Bündel unter `public/vendor` (kein CDN). Produktdaten kommen aus eigenen Produkten, dem Cache (30 Tage, Fehlanzeige 1 Tag) oder Open Food Facts (ODbL, Daten: Open Food Facts). Unbekannte oder unvollständige Produkte legst du einmalig selbst an. Einträge tragen die Quelle `barcode` (Etikett „Etikett“) und die EAN in der Notiz.
+
+**Apple Health**: Die Web-App kann HealthKit nicht lesen. Ein Kurzbefehl auf dem iPhone sendet Gewicht, einzelne Trainings und Wasser per POST an `/api/ingest/health` (Token vom Typ „Import“ aus dem Tab Verbinden, gilt nicht für `/mcp`). Wiederholte Importe sind sicher (Duplikate werden übersprungen, gelöschte oder zurückgenommene Einträge kommen nicht wieder). Die tägliche „Aktive Energie“ wird absichtlich nicht importiert, sie würde den Alltagsfaktor doppelt zählen. Ein Import ist ein Audit-Stapel und lässt sich zurücknehmen.
+
+Neue Einstellungen:
+
+| Variable | Bedeutung |
+|---|---|
+| `OFF_CONTACT` | **Pflicht für die Produktsuche.** Kontakt-E-Mail für den User-Agent bei Open Food Facts (`Nutritrack/<Version> (<OFF_CONTACT>)`). Ohne sie meldet die App, dass die Suche nicht eingerichtet ist; manuelle Produkte gehen trotzdem. |
+| `OFF_BASE` | Optional, Standard `https://world.openfoodfacts.org` (für Tests umlenkbar). |
+
+Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor/`, nicht im Git). Das Dockerfile macht das in einer eigenen Stufe; beim Start ohne Docker einmal `npm ci && npm run build:vendor` ausführen. Die Content-Security-Policy erlaubt dafür `script-src 'self' 'wasm-unsafe-eval'`, die Kamera nur für die eigene Seite (`Permissions-Policy: camera=(self)`).
+
 ## Tests und CI
 
 ```bash
 npm ci
-npm test        # 21 Tests, braucht Node ≥ 22.18, keine zusätzlichen Pakete
+npm run build:vendor   # Scanner-Bündel (nur für den Barcode-Scanner im Browser nötig)
+npm test        # 48 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
 ```
 
 Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.
@@ -156,4 +176,6 @@ docker compose cp app:/data/backups ./backups
 - Favoriten und häufige Mahlzeiten sind Vorlagen für einen Portionswert. Gemischte Gerichte mit unterschiedlichen Mengen musst du beim Eintragen anpassen.
 - Offline nur lesend (zuletzt geladene Daten, Tokens und Sitzungen werden nie zwischengespeichert).
 - Das Defizit des laufenden Tages wird in der Tagesansicht angezeigt, fließt aber nicht in Kurve, Wochenwerte und Durchschnitte ein, weil es erst am Tagesende aussagekräftig ist.
-- Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet.
+- Docker-Build, Claude.ai-Anbindung und PWA-Installation auf Handys sind nicht in einer echten Umgebung getestet. Ebenso nicht auf einem echten iPhone getestet: Kamera im installierten Web-App-Symbol, Kurzbefehl-Automation, echte Open-Food-Facts-Antworten (Feldnamen laut Dokumentation, `fiber_100g` und `serving_quantity` nicht bestätigt).
+- Barcode: UPC-E wird nicht gelesen. Daten aus Open Food Facts sind von der Community gepflegt und können falsch sein; die App warnt bei Unplausiblem.
+- Apple Health: nur Import, keine Rückrichtung (Mahlzeiten nach Health).
