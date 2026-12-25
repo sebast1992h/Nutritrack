@@ -173,3 +173,12 @@ dialog .btns{flex-wrap:wrap}dialog .btns .btn{white-space:nowrap}
 .rep-act{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.rep-act .muted{margin-right:auto}.rep-act .chip{min-height:36px}
 
 .chk{display:flex;align-items:center;gap:10px;margin:8px 0;min-height:44px}.chk input{width:auto;flex:none}
+.toast{position:fixed;left:12px;right:12px;bottom:84px;z-index:50;display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--ink,#13322b);color:#fff;border-radius:12px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:560px;margin:0 auto}
+.toast button{background:none;border:1px solid rgba(255,255,255,.6);color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;flex:none}
+.scale{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0}.scale .chip{min-height:36px;padding:4px 12px}
+.ing{border:1px solid var(--line);border-radius:12px;margin:10px 0;padding:8px 10px}.ing legend{font-weight:650;padding:0 6px}
+.rv{list-style:none;margin:0 0 10px;padding:0}.rv li{display:grid;grid-template-columns:22px 1fr;gap:6px;padding:4px 0}.rv.ok li span:first-child{color:#0b8a6f;font-weight:700}.rv.weak li span:first-child{color:#b45309;font-weight:700}
+#plus h2{margin-top:22px}
+.chat-cam{width:44px;height:44px;border:1px solid var(--line);border-radius:22px;background:var(--surface);cursor:pointer;font-size:1.15rem;flex:none}
+.chat-prev{display:flex;gap:10px;align-items:center;padding:8px 12px;border-top:1px solid var(--line)}.chat-prev[hidden]{display:none}.chat-prev img{width:56px;height:56px;object-fit:cover;border-radius:10px;flex:none}.chat-prev span{flex:1}
+.chat-photo{display:block;max-width:100%;max-height:160px;border-radius:10px;margin-bottom:6px}

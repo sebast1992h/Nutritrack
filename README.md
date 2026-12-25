@@ -27,6 +27,7 @@ Ohne eigenen Reverse Proxy startet das Profil `https` Caddy mit automatischem Ze
 | `TRUST_PROXY` | `1`, wenn Caddy oder ein Tunnel davor sitzt (liest die Client-IP aus `X-Forwarded-For`) | `0` |
 | `SESSION_DAYS` | absolute Lebensdauer einer Sitzung | 30 |
 | `SESSION_IDLE_DAYS` | Ablauf bei Nichtbenutzung | 14 |
+| `CHAT_IMAGE_DAILY_LIMIT` | Fotos pro Nutzer und Tag im Chat (Bildanalyse kostet mehr) | 15 |
 | `TELEGRAM_BOT_TOKEN` | Token des Telegram-Bots für Erinnerungen (leer = Funktion aus). Nur in `.env`, nie im Repo | |
 
 ## Konten verwalten (ohne E-Mail-Versand)
@@ -139,6 +140,20 @@ Neue Einstellungen:
 | `OFF_BASE` | Optional, Standard `https://world.openfoodfacts.org` (für Tests umlenkbar). |
 
 Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor/`, nicht im Git). Das Dockerfile macht das in einer eigenen Stufe; beim Start ohne Docker einmal `npm ci && npm run build:vendor` ausführen. Die Content-Security-Policy erlaubt dafür `script-src 'self' 'wasm-unsafe-eval'`, die Kamera nur für die eigene Seite (`Permissions-Policy: camera=(self)`).
+
+## Komfort, Rezepte, Maße und Rückblick
+
+**Schneller eintragen**: Im Eintragsdialog stehen oben „Wie gestern“ (übernimmt alle Mahlzeiten von gestern mit den Uhrzeiten), Mahlzeiten „um diese Uhrzeit“ (mindestens zweimal in den letzten 60 Tagen, ±90 Minuten), Rezepte, Favoriten und häufig Gegessenes. In der Eintragsliste legt ↻ eine Mahlzeit erneut für jetzt an; an vergangenen Tagen kopiert „Alle Mahlzeiten auf heute kopieren“ den ganzen Tag. Jedes Kopieren ist ein Audit-Stapel mit „Rückgängig“. Beim Anlegen und Ändern skalieren ×0,5 / ×1 / ×1,5 / ×2 die Portion (Kalorien, Makros, Ballaststoffe, Zucker).
+
+**Foto im Chat**: Die Kamera-Taste im Chat schickt ein Foto zur Schätzung an Claude. Das Bild wird im Browser auf höchstens 1024 px verkleinert (JPEG, ohne EXIF/Ortsdaten), nur für diese eine Anfrage an Anthropic gesendet und nirgends gespeichert (weder Datenbank noch Log). Der Server prüft Typ und Dateikopf, die Größe (ca. 520 KB) und ein eigenes Tageslimit (`CHAT_IMAGE_DAILY_LIMIT`). Schätzungen aus Fotos sind grob; der Chat weist darauf hin und trägt wie sonst mit Quelle „Schätzung“ ein. Text im Bild wird als Daten behandelt, nicht als Anweisung.
+
+**Rezepte** (Ziel-Tab): Zutaten mit Menge (g, ml oder Portionen) und Nährwerten je 100 g/ml bzw. je Portion, geteilt durch die Portionszahl. Eintragen mit beliebiger Portionszahl (Quelle „genau“), als Favorit speichern. Ballaststoffe und Zucker erscheinen nur, wenn sie bei allen Zutaten angegeben sind, sonst würde die Summe zu klein. Rezepte selbst sind Vorlagen und stehen nicht im Audit; jede eingetragene Mahlzeit schon.
+
+**Körpermaße** (Ziel-Tab): Taille, Hüfte, Brust, Oberarm, Oberschenkel in cm mit Verlauf und Änderung seit der ersten Messung; im Audit und Export enthalten.
+
+**Wochenrückblick** (Verlauf, Ansicht „Rückblick“): Was lief gut, wo hakte es, ein Tipp. Reine Regeln mit festen Schwellen, keine KI: Erfassung (ab 85 % gut, unter 60 % schwach), Kalorienbudget (≥ 70 % der Tage gut, ≤ 40 % schwach), Protein (≥ 90 % bzw. < 70 % des Ziels), Wasser und Ballaststoffe (≥ 70 % bzw. < 40 % der Tage), Wochenziel, Wochenende mehr als 15 % über Werktagen, Gewichtstrend Richtung Ziel.
+
+**Meilensteine** (Ziel-Tab, Hinweis auf Heute): Jedes volle kg beim Trendgewicht gegenüber dem ersten Gewicht, Zielgewicht erreicht, jedes volle cm bei den Maßen (Taille und Hüfte: weniger), Wochen mit erreichtem Wochenziel und mit Proteinziel (90 %) bei 1, 4, 8, 12, 26 und 52 Wochen. Bewusst keine Serien und keine Strafen.
 
 ## Ziele, Erinnerung und Export
 
