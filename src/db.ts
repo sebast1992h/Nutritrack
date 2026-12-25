@@ -129,6 +129,9 @@ export async function initializeDatabase() {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS remind_at TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS remind_last TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS digest_at TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS digest_last TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS digest_cfg JSONB;
     CREATE UNIQUE INDEX IF NOT EXISTS users_telegram_chat ON users(telegram_chat_id) WHERE telegram_chat_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS telegram_links(
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, expires_at BIGINT NOT NULL);

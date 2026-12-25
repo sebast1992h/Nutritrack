@@ -152,6 +152,8 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 
 **Telegram-Erinnerung** (Verbinden): Ein Bot erinnert zur gewählten Uhrzeit, wenn bis dahin noch nichts gegessen wurde (höchstens einmal am Tag, innerhalb von 3 Stunden nach der Uhrzeit, ohne Gesundheitsdaten im Text). Einrichtung: bei @BotFather `/newbot`, Token als `TELEGRAM_BOT_TOKEN` in `.env`, neu starten. In der App „Mit Telegram verknüpfen“, im Bot auf Start tippen (Code gilt 15 Minuten, einmalig, nur im Privatchat). `/stop` im Chat oder „Trennen“ löst die Verknüpfung, ebenso wenn der Bot blockiert wird. Die App fragt Telegram per Long Polling ab (nur ausgehende Verbindungen, kein Webhook). Der Token taucht in keinem Log, keiner Antwort und keinem Fehlertext auf, Chat-IDs gehen nie an den Browser.
 
+**Telegram-Tagesupdate** (Verbinden, nach der Verknüpfung): Eine tägliche Zusammenfassung zur gewählten Uhrzeit, ohne KI aus festen Vorlagen und deinen Daten gebaut. Einstellbar sind Zeitraum („Gestern“, z. B. 07:30, oder „Heute bisher“, z. B. 21:00), Detailgrad („Nur Ampel“ oder „Mit Zahlen“), vier Bausteine (Kalorien und Budget, Makros, Wasser/Ballaststoffe/Training, Gewicht und Wochenziel) und ob auch ein Tag ohne Einträge gemeldet wird (Standard: nein). Ohne Uhrzeit ist das Update aus, der Standard-Detailgrad ist die Ampel, damit keine Gesundheitszahlen im Chat stehen, solange du das nicht wählst. Ampeln: Kalorien grün bis zum Budget, gelb bis 10 % darüber; Protein grün ab 90 %, gelb ab 70 % des Ziels; Wasser und Ballaststoffe grün ab 100 %, gelb ab 70 %. Der Text enthält nie Namen von Lebensmitteln oder Notizen. Höchstens eine Nachricht pro Tag innerhalb von 3 Stunden nach der Uhrzeit; bei einem Telegram-Fehler wird später erneut versucht. „Vorschau“ zeigt den Text, ohne zu senden. Erinnerung und Update sind unabhängig voneinander (eigene Uhrzeiten).
+
 **Gesamtexport** (Verbinden, Konto): ZIP mit `export.json` und je einer CSV für Mahlzeiten, Aktivitäten, Gewicht, Wasser, Favoriten, Produkte und Audit. Ohne Passwort, Token-Werte, Sitzungen und Telegram-Verknüpfung; höchstens 5 Exporte pro Stunde.
 
 ## Tests und CI
@@ -159,7 +161,7 @@ Der Scanner wird gebaut: `npm run build:vendor` (esbuild, erzeugt `public/vendor
 ```bash
 npm ci
 npm run build:vendor   # Scanner-Bündel (nur für den Barcode-Scanner im Browser nötig)
-npm test        # 64 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
+npm test        # 73 Tests, braucht Node ≥ 22.18 und eine PostgreSQL-Testdatenbank
 ```
 
 Die Tests laufen mit leeren Wegwerf-Datenbanken. `test/core.test.ts` prüft Berechnungen, Mandantentrennung, Favoriten, Prognose, Passwörter, Tokens und Sitzungen. `test/api.test.ts` startet den echten Server und prüft Registrierung, Login-Sperre, Passwortwechsel und MCP. Bei jedem Push und Pull Request führt GitHub Actions (`.github/workflows/ci.yml`) die Tests aus, prüft die Abhängigkeiten mit `npm audit` und baut das Docker-Image samt Health-Check.

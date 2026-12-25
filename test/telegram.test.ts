@@ -91,7 +91,7 @@ test("Testnachricht und Lösen per Web und per /stop", async () => {
   assert.equal((await j("/api/telegram/test", "POST", {})).status, 409);
   const l = await (await j("/api/telegram/link", "POST", {})).json(); say(111, "/start " + l.code);
   assert.ok(await wait(() => sent.filter((m) => m.text.startsWith("Verknüpft")).length === 2));
-  say(111, "/stop"); assert.ok(await wait(() => sent.some((m) => m.text.startsWith("Erinnerungen beendet")))); assert.equal((await row()).chat, null);
+  say(111, "/stop"); assert.ok(await wait(() => sent.some((m) => m.text.startsWith("Erinnerungen und Tagesupdate beendet")))); assert.equal((await row()).chat, null);
 });
 
 test("Bot blockiert (403): Verknüpfung wird gelöst, Fehler gelangen nicht zum Browser", async () => {

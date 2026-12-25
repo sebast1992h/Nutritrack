@@ -149,6 +149,9 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (p === "/api/telegram" && m === "DELETE") return wrap(async () => { await telegram.unlink(u.id); return telegram.status(u); });
     if (p === "/api/telegram/link" && m === "POST") { if (await auth.over("tg:link:" + u.id, 10, 36e5)) throw tooMany(); return wrap(() => telegram.createLinkCode(u.id), 201); }
     if (p === "/api/telegram/settings" && m === "PUT") return wrap(async () => telegram.saveSettings(u, await readJson(req)));
+    if (p === "/api/telegram/digest" && m === "PUT") return wrap(async () => telegram.saveDigest(u, await readJson(req)));
+    if (p === "/api/telegram/digest/preview" && m === "POST") { if (await auth.over("tg:preview:" + u.id, 60, 6e4)) throw tooMany(); return wrap(async () => { const b = await readJson(req); return telegram.previewDigest(u, b && Object.keys(b as object).length ? b : undefined); }); }
+    if (p === "/api/telegram/digest/test" && m === "POST") return wrap(async () => { await telegram.sendDigestNow(u); return { ok: true }; });
     if (p === "/api/telegram/test" && m === "POST") return wrap(async () => { await telegram.sendTest(u.id); return { ok: true }; });
   }
   if (p === "/api/export/all.zip" && m === "GET") {
