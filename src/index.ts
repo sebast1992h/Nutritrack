@@ -10,6 +10,7 @@ import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
 import * as off from "./off.ts";
 import * as health from "./health.ts";
+import { weekGoal, calibration } from "./coach.ts";
 import { report, exportCsv } from "./report.ts";
 import { reportPdf } from "./report-pdf.ts";
 import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
@@ -137,6 +138,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (m === "PUT" && mm[2]) return send(res, 200, await core.updateEntry(u, kind, id, await readJson(req), pwaActor));
     if (m === "DELETE" && mm[2]) return send(res, 200, await core.deleteEntry(u, kind, id, pwaActor));
   }
+  if (p === "/api/weekgoal" && m === "GET") return send(res, 200, await weekGoal(u));
+  if (p === "/api/calibration" && m === "GET") return send(res, 200, await calibration(u));
   if (p === "/api/health" && m === "GET") return send(res, 200, await health.status(u));
   if (p === "/api/health/settings" && m === "PUT") return send(res, 200, await health.saveSettings(u, await readJson(req)));
   if ((mm = p.match(/^\/api\/barcode\/(\d+)$/)) && m === "GET") {

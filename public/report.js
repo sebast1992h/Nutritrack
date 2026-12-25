@@ -6,6 +6,7 @@ const dmy = (d) => `${+d.slice(8)}.${+d.slice(5, 7)}.${d.slice(2, 4)}`;
 const add = (d, n) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const todayIn = (tz) => { try { return new Intl.DateTimeFormat("sv-SE", { timeZone: tz || undefined }).format(new Date()); } catch { return new Intl.DateTimeFormat("sv-SE").format(new Date()); } };
 
+let topFoods = [];
 let kind = localStorage.getItem("repKind") || "week", offset = 0;
 if (!["week", "month", "90"].includes(kind)) kind = "week";
 
@@ -32,6 +33,7 @@ export async function renderReport(view, { api, user }) {
   const qs = `from=${p.from}&to=${p.to}`;
   view.querySelector("#rep").innerHTML = `<p class="muted">Lade Auswertung …</p>`;
   const r = await api(`/report?${qs}`), c = r.current, pv = r.prev, d = r.diff;
+  topFoods = r.top_foods;
   const mx = r.top_foods[0]?.kcal || 1, hx = Math.max(1, ...r.by_hour.map((h) => h.pct));
   view.querySelector("#rep").innerHTML = `
     <div class="card">
@@ -45,6 +47,7 @@ export async function renderReport(view, { api, user }) {
         ${row("P/K/F in %", `${fmt(c.macro_pct.protein)}/${fmt(c.macro_pct.carbs)}/${fmt(c.macro_pct.fat)}`, `${fmt(pv.macro_pct.protein)}/${fmt(pv.macro_pct.carbs)}/${fmt(pv.macro_pct.fat)}`)}
         ${row("Protein je kg", `${fmt(c.protein_per_kg, 2)} g`, fmt(pv.protein_per_kg, 2))}
         ${row("Defizit Ø", `${fmt(c.avg_deficit)} kcal`, fmt(pv.avg_deficit), sgn(d.avg_deficit))}
+        ${row("Soll-Defizit Ø", c.avg_target_deficit == null ? "–" : `${fmt(c.avg_target_deficit)} kcal`, fmt(pv.avg_target_deficit), c.avg_target_deficit != null && c.avg_deficit != null ? `${sgn(c.avg_deficit - c.avg_target_deficit)} Ist` : "")}
         ${row("Im Budget", `${c.days_in_budget} von ${c.days_with_budget}`, `${pv.days_in_budget} von ${pv.days_with_budget}`)}
         ${row("Wasserziel", `${c.days_water_goal} von ${c.days_logged}`, `${pv.days_water_goal} von ${pv.days_logged}`)}
         ${row("Ballaststoffziel", `${c.days_fiber_goal} von ${c.days_logged}`, `${pv.days_fiber_goal} von ${pv.days_logged}`)}
@@ -57,7 +60,7 @@ export async function renderReport(view, { api, user }) {
       ${r.goal_kg_per_week != null ? row("Nötig/Woche", `${fmt(r.goal_kg_per_week, 2)} kg`, "") : ""}
       ${row("Messungen", String(c.weight.measurements), String(pv.weight.measurements))}
     </tbody></table></div>
-    <h2>Top-Lebensmittel</h2><div class="card">${r.top_foods.length ? `<ul class="rep-list">${r.top_foods.map((t) => `<li><span>${esc(t.name)}<small class="muted"> ${t.count}×</small></span><b>${fmt(t.kcal)} kcal</b>${bar((t.kcal / mx) * 100)}</li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Keine Mahlzeiten im Zeitraum.</p>'}</div>
+    <h2>Top-Lebensmittel</h2><div class="card">${r.top_foods.length ? `<ul class="rep-list">${r.top_foods.map((t, i) => `<li><span>${esc(t.name)}<small class="muted"> ${t.count}×</small></span><b>${fmt(t.kcal)} kcal</b>${bar((t.kcal / mx) * 100)}<span class="rep-act"><span class="muted small">Ø Portion ${fmt(t.portion.kcal)} kcal</span><button class="chip" data-tf="fav" data-i="${i}" aria-label="${esc(t.name)} als Favorit speichern">★ Favorit</button><button class="chip" data-tf="add" data-i="${i}" aria-label="${esc(t.name)} jetzt eintragen">+ Heute</button></span></li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Keine Mahlzeiten im Zeitraum.</p>'}</div>
     <h2>Kalorien nach Tageszeit</h2><div class="card">${r.by_hour.length ? `<ul class="rep-list">${r.by_hour.map((h) => `<li><span>${String(h.hour).padStart(2, "0")} Uhr</span><b>${h.pct} %</b>${bar((h.pct / hx) * 100)}</li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Keine Mahlzeiten im Zeitraum.</p>'}</div>
     ${r.notes.length ? `<div class="hint" style="margin-top:14px">${r.notes.map((n) => `<div>${esc(n)}</div>`).join("")}</div>` : ""}
     <h2>Export</h2><div class="rep-dl">
@@ -74,6 +77,17 @@ export function reportShell(view, ctx) {
     <div class="rep-nav"><button class="chip" data-rof="-1" aria-label="Voriger Zeitraum">‹</button><b aria-live="polite">${esc(p.label)}</b><button class="chip" data-rof="1" aria-label="Nächster Zeitraum" ${offset >= 0 ? "disabled" : ""}>›</button></div>`;
   view.onclick = async (e) => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
+    if (b.dataset.tf) {
+      const t = topFoods[Number(b.dataset.i)]; if (!t) return;
+      const q = t.portion, v = { kcal: q.kcal, protein: q.protein ?? 0, carbs: q.carbs ?? 0, fat: q.fat ?? 0, ...(q.fiber != null ? { fiber: q.fiber } : {}), ...(q.sugar != null ? { sugar: q.sugar } : {}) };
+      b.disabled = true;
+      try {
+        if (b.dataset.tf === "fav") await ctx.api("/favorites", "POST", { name: t.name, ...v });
+        else await ctx.api("/entries/meal", "POST", { name: t.name, ...v, source: "llm_estimate", note: "aus Auswertung (Ø Portion)" });
+        b.textContent = b.dataset.tf === "fav" ? "✓ Gespeichert" : "✓ Eingetragen";
+      } catch (er) { b.disabled = false; alert(er.message); }
+      return;
+    }
     if (b.dataset.rk) { kind = b.dataset.rk; offset = 0; try { localStorage.setItem("repKind", kind); } catch {} }
     else if (b.dataset.rof) offset = Math.min(0, offset + Number(b.dataset.rof));
     else return;

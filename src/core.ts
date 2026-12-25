@@ -234,15 +234,17 @@ export async function series(u: User, from: string, to: string) {
   const meals = await agg("SELECT day, SUM(kcal)::float kcal, SUM(protein)::float protein, SUM(carbs)::float carbs, SUM(fat)::float fat, SUM(fiber)::float fiber, SUM(sugar)::float sugar FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
   const acts = await agg("SELECT day, SUM(kcal)::float kcal FROM activities WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
   const waters = await agg("SELECT day, SUM(ml)::float ml FROM water WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY day");
-  const rows = []; let cum = 0; const today = nowIn(u.tz).day;
+  const rows = []; let cum = 0, cumT = 0; const today = nowIn(u.tz).day;
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const m = meals.get(d), burned = acts.get(d)?.kcal ?? 0, o = tr.out.get(d);
     const kg = tr.at(d), b = bmrFor(u, kg, d), base = b == null ? null : b * u.activity_factor, tdee = base == null ? null : base + burned;
-    const target = goalPlan(u, kg, d, base).target_kcal, budget = target == null ? null : target + burned;
+    const plan = goalPlan(u, kg, d, base), target = plan.target_kcal, budget = target == null ? null : target + burned;
+    // Soll-Defizit: nötiges Tagesdefizit fürs Zieldatum, gerechnet mit dem Trendgewicht dieses Tages (nur mit Zielgewicht und Zieldatum in der Zukunft)
+    const soll = u.goal_kg != null && u.goal_date && plan.days_left != null && plan.days_left > 0 ? plan.required_deficit_kcal : null;
     const deficit = m && tdee != null && d !== today ? tdee - m.kcal : null; // der laufende Tag zählt nicht, sein Defizit wäre unvollständig
-    if (deficit != null) cum += deficit;
+    if (deficit != null) { cum += deficit; if (soll != null) cumT += soll; }
     rows.push({ day: d, weight: rnd(o?.w, 1), trend: rnd(o?.t, 2), kcal: rnd(m?.kcal), protein: rnd(m?.protein, 1), carbs: rnd(m?.carbs, 1), fat: rnd(m?.fat, 1), fiber: rnd(m?.fiber, 1), sugar: rnd(m?.sugar, 1), water: rnd(waters.get(d)?.ml),
-      burned: burned ? rnd(burned) : null, tdee: rnd(tdee), budget: rnd(budget), deficit: rnd(deficit), cum_deficit: Math.round(cum) });
+      burned: burned ? rnd(burned) : null, tdee: rnd(tdee), budget: rnd(budget), deficit: rnd(deficit), cum_deficit: Math.round(cum), target_deficit: soll, cum_target: soll != null || cumT !== 0 ? Math.round(cumT) : null });
   }
   return rows;
 }

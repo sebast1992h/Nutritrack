@@ -3,6 +3,7 @@ import { z } from "zod";
 import * as core from "./core.ts";
 import { report } from "./report.ts";
 import * as off from "./off.ts";
+import { weekGoal, calibration } from "./coach.ts";
 import type { Actor } from "./audit.ts";
 
 export type ToolCtx = { userId: number; actor: Actor; via: "mcp" | "chat" };
@@ -59,7 +60,7 @@ export const TOOLS: ToolDef[] = [
     name: "get_progress", title: "Progress", mutates: false,
     description: "Weight trend, average deficit of the last 7 days, forecast of the goal date (status ok | reached | wrong_direction | too_little_data | no_goal), goal plan (required daily deficit, target kcal and macros) and which profile fields are still missing.",
     shape: { days: z.number().int().min(7).max(365).default(30) },
-    run: async (c, { days }) => core.progress(await U(c), days),
+    run: async (c, { days }) => { const u = await U(c); return { ...(await core.progress(u, days)), week_goal: await weekGoal(u), activity_factor_check: await calibration(u) }; },
   },
   {
     name: "get_report", title: "Report", mutates: false,

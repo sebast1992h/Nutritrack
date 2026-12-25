@@ -170,3 +170,4 @@ body:has(.chat-fab) main{padding-bottom:calc(224px + env(safe-area-inset-bottom)
 .scanline{position:absolute;left:10%;right:10%;top:50%;height:2px;background:#ff3b30;box-shadow:0 0 6px #ff3b30;opacity:.85}
 .loading{padding:24px 8px;text-align:center}
 dialog .btns{flex-wrap:wrap}dialog .btns .btn{white-space:nowrap}
+.rep-act{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.rep-act .muted{margin-right:auto}.rep-act .chip{min-height:36px}

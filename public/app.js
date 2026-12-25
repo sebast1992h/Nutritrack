@@ -2,6 +2,7 @@ import { initChat, destroyChat } from "/chat.js";
 import { renderReport, reportShell } from "/report.js";
 import { openBarcode } from "/barcode.js";
 import { renderHealth } from "/health.js";
+import { weekGoalCard, calibrationCard } from "/coach.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -13,7 +14,9 @@ const SERIES = [
   { k: "trend", l: "Gewichtstrend", u: "kg", d: 1, col: "--s1" },
   { k: "weight", l: "Gewicht", u: "kg", d: 1, col: "--s2", dots: 1 },
   { k: "deficit", l: "Defizit", u: "kcal", d: 0, col: "--s3" },
+  { k: "target_deficit", l: "Soll-Defizit", u: "kcal", d: 0, col: "--s3", share: "deficit", dash: 1 },
   { k: "cum_deficit", l: "Defizit kumuliert", u: "kcal", d: 0, col: "--s4" },
+  { k: "cum_target", l: "Soll kumuliert", u: "kcal", d: 0, col: "--s4", share: "cum_deficit", dash: 1 },
   { k: "kcal", l: "Kalorien", u: "kcal", d: 0, col: "--s5" },
   { k: "tdee", l: "Verbrauch", u: "kcal", d: 0, col: "--s6" },
   { k: "burned", l: "Training", u: "kcal", d: 0, col: "--s10" },
@@ -24,7 +27,7 @@ const SERIES = [
   { k: "fiber", l: "Ballaststoffe", u: "g", d: 0, col: "--s8" },
   { k: "sugar", l: "Zucker", u: "g", d: 0, col: "--s9" },
 ];
-let sel = new Set(JSON.parse(localStorage.getItem("sel") || '["trend","weight","deficit"]'));
+let sel = new Set(JSON.parse(localStorage.getItem("sel") || '["trend","weight","deficit","target_deficit"]'));
 
 async function api(path, method = "GET", body) {
   const r = await fetch("/api" + path, { method, headers: method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }, body: method === "GET" || method === "DELETE" ? undefined : JSON.stringify(body ?? {}) });
@@ -89,7 +92,7 @@ async function viewToday() {
   const d = (cur = await api("/day" + (day ? `?date=${day}` : "")));
   day = d.day;
   const mon = mondayOf(day), sun = shiftDay(mon, 6), today = d.today.day;
-  const [{ rows }, { rows: tr }, fc] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30"), api("/forecast")]);
+  const [{ rows }, { rows: tr }, fc, wg] = await Promise.all([api(`/series?from=${mon}&to=${sun}`), api("/series?days=30"), api("/forecast"), api("/weekgoal").catch(() => null)]);
   const isToday = day === today, e = d.eaten, bud = d.budget_kcal, p = d.plan, rem = d.remaining_kcal, def = d.deficit_kcal;
 
   // Wochenleiste mit Donut-Ringen (Anteil am Tagesbudget)
@@ -172,6 +175,7 @@ async function viewToday() {
     ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}
     <div class="tiles">${M.map(([l, k, c, t]) => `<div class="tile">${l}<b>${fmt(e[k])}<small>${p[t] ? " / " + fmt(p[t]) : ""} g</small></b><span><i style="width:${p[t] ? Math.min(100, (e[k] / p[t]) * 100) : 0}%;background:var(${c})"></i></span></div>`).join("")}</div>
     ${moreTiles}
+    ${isToday ? weekGoalCard(wg) : ""}
     <h2>Diese Woche</h2>
     <div class="card"><div class="stats"><div>Ø Kalorien<b>${fmt(mean(tracked.map((r) => r.kcal)))}</b></div><div>Ø Defizit<b>${fmt(mean(rows.map((r) => r.deficit).filter((v) => v != null)))}</b></div><div>Gewichtstrend<b>${d.trend_kg == null ? "–" : fmt(d.trend_kg, 1) + " kg"}</b></div></div>${spark}
       <div class="wk" role="group" aria-label="Kalorien je Tag" style="margin-top:14px">${avgBud ? `<div class="line" style="bottom:${(avgBud / scale) * 150}px"></div>` : ""}${bars}</div>
@@ -258,7 +262,7 @@ async function viewChart() {
     <div class="ranges">${[7, 30, 90, 365].map((r) => `<button class="chip" data-range="${r}" aria-pressed="${r === range}" style="justify-content:center">${r === 365 ? "1 Jahr" : r + " Tage"}</button>`).join("")}</div>
     <div class="chips">${SERIES.map((s) => `<button class="chip" data-k="${s.k}" aria-pressed="${sel.has(s.k)}" style="--col:var(${s.col})"><i></i>${s.l}</button>`).join("")}</div>
     <div class="card"><div class="chart" id="chart"></div><div id="legend" class="small" style="margin-top:8px"></div></div>
-    <p class="muted small">Jede Kurve hat ihre eigene Skala. Die Werte erscheinen beim Berühren des Diagramms. Defizit gibt es nur für Tage mit erfassten Mahlzeiten.</p>`;
+    <p class="muted small">Jede Kurve hat ihre eigene Skala, nur Soll (gestrichelt) und Ist teilen sich eine. Die Werte erscheinen beim Berühren des Diagramms. Defizit gibt es nur für Tage mit erfassten Mahlzeiten.</p>`;
   $("#view").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.mode) { chartMode = b.dataset.mode; localStorage.setItem("chartMode", chartMode); return show("chart"); }
@@ -277,8 +281,10 @@ function drawChart() {
   let svg = [1, 2, 3].map((g) => `<line x1="${L}" x2="${W - R}" y1="${T + ((H - T - B) * g) / 4}" y2="${T + ((H - T - B) * g) / 4}" style="stroke:var(--line)"/>`).join("");
   let leg = "";
   for (const s of active) {
-    const vals = rows.map((r) => r[s.k]), fin = vals.filter((v) => v != null);
-    let lo = Math.min(...fin), hi = Math.max(...fin); const real = [lo, hi];
+    const vals = rows.map((r) => r[s.k]), own = vals.filter((v) => v != null);
+    // Soll- und Ist-Kurve teilen sich eine Skala, sonst wäre der Abgleich wertlos
+    const grp = s.share ?? s.k, fin = SERIES.filter((t) => (t.share ?? t.k) === grp && active.includes(t)).flatMap((t) => rows.map((r) => r[t.k]).filter((v) => v != null));
+    let lo = Math.min(...fin), hi = Math.max(...fin); const real = [Math.min(...own), Math.max(...own)];
     if (lo === hi) { lo -= 1; hi += 1; }
     const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
     const y = (v) => (T + (H - T - B) * (1 - (v - lo) / (hi - lo))).toFixed(1);
@@ -288,7 +294,7 @@ function drawChart() {
       path += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v)}`; pen = true;
       if (s.dots || (vals[i - 1] == null && vals[i + 1] == null)) dots += `<circle cx="${x(i).toFixed(1)}" cy="${y(v)}" r="${s.dots ? 3.5 : 3}" style="fill:var(${s.col})"/>`;
     });
-    svg += (s.dots ? "" : `<path d="${path}" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" style="stroke:var(${s.col})"/>`) + dots;
+    svg += (s.dots ? "" : `<path d="${path}" fill="none" stroke-width="${s.dash ? 2 : 2.5}" ${s.dash ? 'stroke-dasharray="6 4"' : ""} stroke-linejoin="round" stroke-linecap="round" style="stroke:var(${s.col})"/>`) + dots;
     leg += `<div><span style="color:var(${s.col})">●</span> ${s.l}: ${fmt(real[0], s.d)} bis ${fmt(real[1], s.d)} ${s.u}</div>`;
   }
   const lab = (i, a) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${a}" font-size="12" style="fill:var(--muted)">${shortDay(rows[i].day)}</text>`;
@@ -311,7 +317,7 @@ function drawChart() {
 
 // ---------- Ziel ----------
 async function viewGoal(saved) {
-  const [{ user: u }, d, { favorites }] = await Promise.all([api("/me"), api("/day"), api("/favorites")]);
+  const [{ user: u }, d, { favorites }, cal] = await Promise.all([api("/me"), api("/day"), api("/favorites"), api("/calibration").catch(() => null)]);
   user = u; const p = d.plan;
   const factors = [[1.2, "Sitzend, wenig Bewegung im Alltag (1,2)"], [1.3, "Leicht aktiv im Alltag (1,3)"], [1.4, "Viel auf den Beinen (1,4)"], [1.5, "Körperlich arbeitend (1,5)"]];
   if (!factors.some(([v]) => v === u.activity_factor)) factors.push([u.activity_factor, `Eigener Wert (${fmt(u.activity_factor, 2)})`]);
@@ -332,8 +338,12 @@ async function viewGoal(saved) {
       <p>Protein ${fmt(p.protein_g)} g, Kohlenhydrate ${fmt(p.carbs_g)} g, Fett ${fmt(p.fat_g)} g pro Tag.</p>
       ${p.warnings.map((w) => `<div class="hint">${esc(w)}</div>`).join("")}`}
       <p class="muted small" style="margin-bottom:0">Rechenbasis: Grundumsatz nach Mifflin-St Jeor × Alltagsfaktor, 7.700 kcal entsprechen etwa 1 kg Körpergewicht (grobe Näherung). Das ist keine medizinische Beratung.</p></div>
+    ${calibrationCard(cal)}
     <h2>Favoriten</h2><div class="card">${favorites.length ? `<ul class="entries">${favorites.map((f) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(f.name)}</b><div class="muted small">${fmt(f.kcal)} kcal, Protein ${fmt(f.protein)} g, Kohlenhydrate ${fmt(f.carbs)} g, Fett ${fmt(f.fat)} g, ${f.uses}× genutzt</div></div><button class="x" data-fdel="${f.id}" aria-label="${esc(f.name)} löschen">×</button></li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Noch keine Favoriten. Tippe in der Tagesansicht auf den Stern bei einer Mahlzeit oder sag Claude: „Speichere das als Favorit.“</p>'}</div>`;
-  $("#view").onclick = async (e) => { const b = e.target.closest("[data-fdel]"); if (b && confirm("Favorit löschen?")) { await api("/favorites/" + b.dataset.fdel, "DELETE"); show("goal"); } };
+  $("#view").onclick = async (e) => {
+    const c = e.target.closest("[data-cal]"); if (c) { try { await api("/profile", "PUT", { activity_factor: Number(c.dataset.cal) }); show("goal", true); } catch (er) { alert(er.message); } return; }
+    const b = e.target.closest("[data-fdel]"); if (b && confirm("Favorit löschen?")) { await api("/favorites/" + b.dataset.fdel, "DELETE"); show("goal"); }
+  };
   $("#gf").onsubmit = async (e) => {
     e.preventDefault();
     const num = (id) => ($("#" + id).value === "" ? undefined : Number($("#" + id).value));

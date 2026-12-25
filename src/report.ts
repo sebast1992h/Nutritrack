@@ -17,6 +17,7 @@ async function stats(u: User, from: string, to: string, today: string, rows: Row
   const pct = (g: number | null, f: number) => (g == null || macroKcal <= 0 ? null : Math.round(((g * f) / macroKcal) * 100));
   const withBudget = logged.filter((r) => r.budget != null);
   const defs = rows.filter((r) => r.deficit != null).map((r) => r.deficit as number);
+  const tg = rows.filter((r) => r.deficit != null && r.target_deficit != null).map((r) => r.target_deficit as number);
   const tr = rows.filter((r) => r.trend != null);
   const wts = await all<{ n: string }>("SELECT COUNT(*) n FROM weights WHERE user_id=$1 AND day BETWEEN $2 AND $3", [u.id, from, to]);
   const wCount = Number(wts[0]?.n ?? 0);
@@ -35,6 +36,7 @@ async function stats(u: User, from: string, to: string, today: string, rows: Row
     days_in_budget: withBudget.filter((r) => (r.kcal ?? 0) <= (r.budget as number)).length, days_with_budget: withBudget.length,
     days_water_goal: logged.filter((r) => (r.water ?? 0) >= u.water_goal_ml).length,
     days_fiber_goal: logged.filter((r) => (r.fiber ?? 0) >= u.fiber_goal_g).length,
+    avg_target_deficit: rnd(avg(tg)), target_days: tg.length,
     avg_deficit: rnd(avg(defs)), total_deficit: defs.length ? Math.round(defs.reduce((s, x) => s + x, 0)) : null, deficit_days: defs.length,
     implied_kg: defs.length ? rnd(defs.reduce((s, x) => s + x, 0) / 7700, 2) : null,
     training: { count: Number(act[0]?.n ?? 0), kcal: Math.round(act[0]?.kcal ?? 0), minutes: Math.round(act[0]?.min ?? 0) },
@@ -52,8 +54,9 @@ export async function report(u: User, from: string, to: string) {
   const pTo = addDays(from, -1), pFrom = addDays(pTo, -(len - 1));
   const rows = await series(u, from, to), prevRows = await series(u, pFrom, pTo);
   const cur = await stats(u, from, to, today, rows), prev = await stats(u, pFrom, pTo, today, prevRows);
-  const top = await all<{ name: string; n: string; kcal: number; protein: number }>(
-    `SELECT MIN(name) name, COUNT(*) n, SUM(kcal)::float kcal, SUM(protein)::float protein FROM meals
+  const top = await all<any>(
+    `SELECT MIN(name) name, COUNT(*) n, SUM(kcal)::float kcal, SUM(protein)::float protein,
+       AVG(kcal)::float a_kcal, AVG(protein)::float a_protein, AVG(carbs)::float a_carbs, AVG(fat)::float a_fat, AVG(fiber)::float a_fiber, AVG(sugar)::float a_sugar FROM meals
      WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY LOWER(name) ORDER BY SUM(kcal) DESC, LOWER(name) LIMIT 8`, [u.id, from, to]);
   const hours = await all<{ h: string; kcal: number }>(
     "SELECT SUBSTR(time,1,2) h, SUM(kcal)::float kcal FROM meals WHERE user_id=$1 AND day BETWEEN $2 AND $3 GROUP BY 1 ORDER BY 1", [u.id, from, to]);
@@ -72,7 +75,8 @@ export async function report(u: User, from: string, to: string) {
       avg_kcal: sub(cur.avg_kcal, prev.avg_kcal), avg_protein: sub(cur.avg_protein, prev.avg_protein, 1), avg_deficit: sub(cur.avg_deficit, prev.avg_deficit),
       weight_change: sub(cur.weight.change, prev.weight.change, 2), training_count: cur.training.count - prev.training.count, logging_rate_pct: sub(cur.logging_rate_pct, prev.logging_rate_pct),
     },
-    top_foods: top.map((t) => ({ name: t.name, count: Number(t.n), kcal: Math.round(t.kcal), protein: Math.round(t.protein) })),
+    top_foods: top.map((t) => ({ name: t.name, count: Number(t.n), kcal: Math.round(t.kcal), protein: Math.round(t.protein),
+      portion: { kcal: rnd(t.a_kcal), protein: rnd(t.a_protein, 1), carbs: rnd(t.a_carbs, 1), fat: rnd(t.a_fat, 1), fiber: rnd(t.a_fiber, 1), sugar: rnd(t.a_sugar, 1) } })),
     by_hour: hours.map((x) => ({ hour: Number(x.h), kcal: Math.round(x.kcal), pct: total ? Math.round((x.kcal / total) * 100) : 0 })),
     daily: rows, notes,
   };

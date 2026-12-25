@@ -95,3 +95,27 @@ test("Performance: 800-Tage-Fenster bleibt schnell", async () => {
   const t = Date.now(); const r = await j("/api/report?from=2024-03-01&to=2025-03-01"); await r.json();
   assert.ok(Date.now() - t < 3000, "zu langsam: " + (Date.now() - t));
 });
+
+test("Soll-Defizit: Serie, kumulierte Soll-Linie und Auswertung (Handrechnung)", async () => {
+  // 80 kg Trend, Ziel 78 kg am 2025-03-23 -> am 2025-03-03 sind es 20 Tage: (2 kg * 7700) / 20 = 770 kcal je Tag
+  await j("/api/profile", "PUT", { goal_kg: 78, goal_date: "2025-03-23" });
+  const rows = (await (await j("/api/series?from=2025-03-03&to=2025-03-06")).json()).rows;
+  assert.equal(rows[0].target_deficit, 770);                       // 03-03: 20 Tage übrig
+  assert.equal(rows[1].target_deficit, 811);                       // 03-04: 19 Tage -> 15400/19 = 810,5 -> 811
+  assert.equal(rows[0].cum_target, 770); assert.equal(rows[1].cum_target, 770 + 811); // 03-05 ohne Mahlzeit zählt nicht
+  assert.equal(rows[2].cum_target, 770 + 811);
+  assert.equal(rows[3].cum_target, 770 + 811 + 906);              // 03-06: 17 Tage -> 905,9 -> 906
+  const r = await (await j("/api/report?from=2025-03-03&to=2025-03-09")).json();
+  assert.equal(r.current.target_days, 3); assert.equal(r.current.avg_target_deficit, 829);                  // (770 + 811 + 906) / 3
+  await j("/api/profile", "PUT", { goal_kg: null, goal_date: null });
+  const none = (await (await j("/api/series?from=2025-03-03&to=2025-03-04")).json()).rows;
+  assert.equal(none[0].target_deficit, null); assert.equal(none[0].cum_target, null);
+});
+
+test("Top-Lebensmittel liefern Ø-Portionswerte für Favorit und Wiedereintragen", async () => {
+  const r = await (await j("/api/report?from=2025-03-03&to=2025-03-09")).json();
+  const h = r.top_foods.find((t: any) => t.name.toLowerCase() === "haferflocken");
+  assert.deepEqual(h.portion, { kcal: 533, protein: 26.7, carbs: 70, fat: 9, fiber: 7, sugar: null });   // (600+600+400)/3, (30+30+20)/3, (80+80+50)/3, (10+10+7)/3, (8+8+5)/3
+  const fav = await j("/api/favorites", "POST", { name: h.name, kcal: h.portion.kcal, protein: h.portion.protein, carbs: h.portion.carbs, fat: h.portion.fat, fiber: h.portion.fiber });
+  assert.equal(fav.status, 201);
+});

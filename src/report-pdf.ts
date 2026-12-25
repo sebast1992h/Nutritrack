@@ -41,6 +41,7 @@ export function reportPdf(r: R, userName: string): Promise<Buffer> {
     row("Wasserziel erreicht", `${c.days_water_goal} von ${c.days_logged}`, `${p.days_water_goal} von ${p.days_logged}`);
     row("Ballaststoffziel erreicht", `${c.days_fiber_goal} von ${c.days_logged}`, `${p.days_fiber_goal} von ${p.days_logged}`);
     row("Defizit (Durchschnitt)", `${f(c.avg_deficit)} kcal`, `${f(p.avg_deficit)} kcal`, sg(r.diff.avg_deficit));
+    row("Soll-Defizit (Durchschnitt)", c.avg_target_deficit == null ? "-" : `${f(c.avg_target_deficit)} kcal`, p.avg_target_deficit == null ? "-" : `${f(p.avg_target_deficit)} kcal`);
     row("Training", `${c.training.count}x, ${f(c.training.kcal)} kcal`, `${p.training.count}x, ${f(p.training.kcal)} kcal`, sg(r.diff.training_count));
     section("Gewicht");
     row("Trend Start / Ende", `${f(c.weight.start_trend, 1)} / ${f(c.weight.end_trend, 1)} kg`, `${f(p.weight.start_trend, 1)} / ${f(p.weight.end_trend, 1)} kg`);
