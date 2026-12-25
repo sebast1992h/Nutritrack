@@ -16,7 +16,7 @@ export async function renderReview(box, api, today) {
        ${!r.good.length && !r.weak.length ? '<p class="muted">Diese Woche ist unauffällig, oder es fehlen noch Angaben (Profil, Gewicht).</p>' : ""}
        ${r.complete ? "" : '<p class="muted small">Die Woche läuft noch. Der Rückblick passt sich mit jedem Tag an.</p>'}`
     : `<p class="muted">${esc(r.message)}</p>`;
-  box.innerHTML = `<div class="wkhead"><div><b>${dm(r.from)} – ${dm(r.to)}${r.to.slice(0, 4)}</b></div><div class="nv"><button data-rw="-7" aria-label="Vorherige Woche">‹</button><button data-rw="7" aria-label="Nächste Woche" ${shift(r.from, 7) > today ? "disabled" : ""}>›</button></div></div>
+  box.innerHTML = `<div class="wkhead" style="align-items:center;margin-bottom:12px"><div><b>${dm(r.from)} – ${dm(r.to)}${r.to.slice(0, 4)}</b></div><div class="nv"><button data-rw="-7" aria-label="Vorherige Woche">‹</button><button data-rw="7" aria-label="Nächste Woche" ${shift(r.from, 7) > today ? "disabled" : ""}>›</button></div></div>
     <div class="card" id="rvc">${body}</div>
     <p class="muted small">Regeln statt KI: Zahlen aus deinen Einträgen, feste Schwellen. Der Rückblick ist nur so gut wie die Erfassung, und kein Ersatz für ärztlichen oder ernährungsberatenden Rat.</p>`;
   box.onclick = async (e) => { const b = e.target.closest("[data-rw]"); if (!b) return; week = shift(r.from, Number(b.dataset.rw)); await renderReview(box, api, today).catch((er) => { box.innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; }); };
