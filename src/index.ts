@@ -7,6 +7,7 @@ import { migrateSqliteIfPresent } from "./migrate-sqlite.ts";
 import * as core from "./core.ts";
 import * as auth from "./auth.ts";
 import { handleMcp } from "./mcp.ts";
+import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
 import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -87,7 +88,16 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   if (await auth.over("api:" + u.id, 600, 6e4)) throw tooMany();
   let mm: RegExpMatchArray | null;
 
-  if (p === "/api/me" && m === "GET") return send(res, 200, { user: u });
+  if (p === "/api/me" && m === "GET") return send(res, 200, { user: { ...u, chat: await chatState(u.id) } });
+  if (p === "/api/chat/consent" && m === "POST") {
+    if (!chatEnabled()) throw new HttpError(404, "Chat ist nicht aktiviert");
+    await giveConsent(u.id);
+    return send(res, 200, { ok: true });
+  }
+  if (p === "/api/chat" && m === "POST") {
+    try { return send(res, 200, await handleChat(u, await readJson(req))); }
+    catch (e) { if (e instanceof ChatError) throw new HttpError(e.status, e.message); throw e; }
+  }
   if (p === "/api/logout" && m === "POST") {
     const sid = cookie(req, "sid"); if (sid) await execute("DELETE FROM sessions WHERE token_hash=$1", [auth.sha(sid)]);
     res.setHeader("Set-Cookie", "sid=; HttpOnly; Path=/; Max-Age=0"); return send(res, 200, { ok: true });

@@ -116,3 +116,37 @@ ol.steps{padding-left:20px;margin:8px 0}ol.steps li{margin:6px 0}
 .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
 .chipsrow{margin-top:8px}.chipsrow .chips{margin:4px 0 8px}.chipsrow .chip small{color:var(--muted);margin-left:4px}
 dialog{max-height:90vh;overflow:auto}
+
+/* Chat-Bubble unten rechts.
+   --chat-fab-bottom: 144px = über dem "+"-Button der Tagesansicht, 76px = ganz unten rechts (dann den .fab nach oben schieben) */
+:root{--chat-fab-bottom:144px}
+.chat-fab{position:fixed;right:16px;bottom:calc(var(--chat-fab-bottom) + env(safe-area-inset-bottom));z-index:40;width:56px;height:56px;border-radius:28px;border:2px solid var(--accent);background:var(--surface);color:var(--accent);display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.chat-fab[hidden],.chat-panel[hidden],.chat-form[hidden]{display:none}
+.chat-panel{position:fixed;z-index:50;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));width:min(380px,calc(100vw - 32px));height:min(560px,calc(100dvh - 120px));display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.28);overflow:hidden}
+@media (max-width:639px){.chat-panel{inset:0;width:auto;height:100dvh;border:0;border-radius:0}.chat-head{padding-top:calc(10px + env(safe-area-inset-top))}}
+.chat-head{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.chat-head .grow{flex:1}
+.chat-x{background:none;border:0;border-radius:10px;min-width:44px;height:44px;cursor:pointer;color:var(--muted);font-weight:550}
+.chat-log{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px;display:flex;flex-direction:column;gap:8px}
+.chat-msg{max-width:88%;padding:9px 13px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-msg.me{align-self:flex-end;background:var(--accent);color:var(--on-accent);border-bottom-right-radius:4px}
+.chat-msg.bot{align-self:flex-start;background:var(--bg);border:1px solid var(--line);border-bottom-left-radius:4px}
+.chat-msg.err{border-color:var(--bad);color:var(--bad)}
+.chat-undo{display:block;margin-top:8px;background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;color:var(--ink);font-size:.85rem}
+.chat-undone{display:block;margin-top:8px;color:var(--muted);font-size:.85rem}
+.chat-chips{display:flex;flex-wrap:wrap;gap:6px}
+.chat-chips button{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:8px 12px;cursor:pointer;text-align:left}
+.chat-consent p{margin:8px 0;color:var(--muted)}
+.chat-form{display:flex;align-items:flex-end;gap:8px;padding:10px 10px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.chat-form textarea{font:inherit;color:inherit;flex:1;resize:none;max-height:120px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.chat-send{width:44px;height:44px;border:0;border-radius:22px;background:var(--accent);color:var(--on-accent);cursor:pointer;font-size:1.1rem}
+.chat-send:disabled{opacity:.5;cursor:default}
+.chat-typing{display:flex;gap:4px}
+.chat-typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:chat-dot 1s infinite ease-in-out}
+.chat-typing i:nth-child(2){animation-delay:.15s}.chat-typing i:nth-child(3){animation-delay:.3s}
+@keyframes chat-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.chat-typing i{animation:none;opacity:.6}}
+.chat-note{margin:0;padding:6px 14px 0;font-size:.75rem;color:var(--muted);text-align:center}
+.chat-note[hidden]{display:none}
+/* Genug Platz unter dem Inhalt, damit die Bubble beim Scrollen nichts verdeckt */
+body:has(.chat-fab) main{padding-bottom:calc(224px + env(safe-area-inset-bottom))}

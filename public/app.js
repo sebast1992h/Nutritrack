@@ -1,3 +1,4 @@
+import { initChat, destroyChat } from "/chat.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -31,6 +32,7 @@ async function api(path, method = "GET", body) {
 
 // ---------- Anmeldung ----------
 async function authView() {
+  destroyChat();
   let cfg = { registration: "closed", setup: false };
   try { cfg = await api("/config"); } catch {}
   let reg = cfg.setup, em = "";                       // ohne Konto direkt die Einrichtung zeigen
@@ -61,6 +63,7 @@ function shell() {
   $("#app").innerHTML = `<main id="view"></main><nav aria-label="Hauptnavigation">${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>`;
   $("nav").onclick = (e) => { const t = e.target.closest("[data-tab]")?.dataset.tab; if (t) show(t); };
   show(tab);
+  initChat(user);
 }
 async function show(t, arg) {
   tab = t;
@@ -412,3 +415,6 @@ const views = { today: viewToday, chart: viewChart, goal: viewGoal, audit: viewA
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 try { user = (await api("/me")).user; } catch {}
 user ? shell() : authView();
+
+// Der Chat hat Daten geändert: aktuelle Ansicht im Hintergrund neu laden
+document.addEventListener("nutritrack:changed", () => { if (user) show(tab); });

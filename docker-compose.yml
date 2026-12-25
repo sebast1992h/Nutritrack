@@ -12,6 +12,11 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}                     # 1, wenn Caddy/Tunnel davor sitzt
       SESSION_DAYS: ${SESSION_DAYS:-30}
       SESSION_IDLE_DAYS: ${SESSION_IDLE_DAYS:-14}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}          # leer = Chat-Bubble ist aus
+      CHAT_ENABLED: ${CHAT_ENABLED:-1}                   # 0 = Chat trotz Key abschalten
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      CHAT_DAILY_LIMIT: ${CHAT_DAILY_LIMIT:-60}          # Nachrichten pro Nutzer und Tag
+      CHAT_GLOBAL_DAILY_LIMIT: ${CHAT_GLOBAL_DAILY_LIMIT:-500}  # alle Nutzer zusammen
       DATABASE_URL: postgresql://${POSTGRES_USER:-nutritrack}:${POSTGRES_PASSWORD:-nutritrack}@postgres:5432/${POSTGRES_DB:-nutritrack}
     volumes:
       - nutritrack-data:/data
