@@ -9,6 +9,7 @@ import * as auth from "./auth.ts";
 import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
 import * as off from "./off.ts";
+import * as health from "./health.ts";
 import { report, exportCsv } from "./report.ts";
 import { reportPdf } from "./report-pdf.ts";
 import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
@@ -136,6 +137,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (m === "PUT" && mm[2]) return send(res, 200, await core.updateEntry(u, kind, id, await readJson(req), pwaActor));
     if (m === "DELETE" && mm[2]) return send(res, 200, await core.deleteEntry(u, kind, id, pwaActor));
   }
+  if (p === "/api/health" && m === "GET") return send(res, 200, await health.status(u));
+  if (p === "/api/health/settings" && m === "PUT") return send(res, 200, await health.saveSettings(u, await readJson(req)));
   if ((mm = p.match(/^\/api\/barcode\/(\d+)$/)) && m === "GET") {
     if (await auth.over("barcode:" + u.id, 30, 6e4)) throw tooMany();
     try { const r = await off.lookup(u.id, mm[1]); return send(res, 200, { ...r, off_enabled: off.offEnabled() }); }
@@ -202,6 +205,22 @@ async function mcp(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   await handleMcp(req, res, row.userId, await readJson(req));
 }
 
+// Import aus dem iPhone-Kurzbefehl: nur mit Token vom Typ "ingest" (ein MCP-Token wird hier abgelehnt, ein Import-Token nicht für /mcp akzeptiert)
+async function ingestHealth(req: http.IncomingMessage, res: http.ServerResponse, m: string) {
+  if (m !== "POST") { res.setHeader("Allow", "POST"); throw new HttpError(405, "Nur POST"); }
+  const ip = ipOf(req), fk = "ingest:fail:" + ip;
+  if (await auth.blocked(fk, 30)) throw tooMany();
+  const h = req.headers.authorization ?? "", tok = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  const row = tok ? await auth.authToken(tok, "ingest") : null;
+  if (!row) { await auth.bump(fk, 6e5); res.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"'); throw new HttpError(401, "Token fehlt, ist ungültig, abgelaufen oder hat nicht den Typ Import"); }
+  if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Content-Type application/json erwartet");
+  if (await auth.over("ingest:tok:" + row.id, 60, 6e4)) { res.setHeader("Retry-After", "60"); throw tooMany(); }
+  await execute("UPDATE api_tokens SET last_used=$1 WHERE id=$2", [new Date().toISOString(), row.id]);
+  const user = await core.getUser(row.userId);
+  if (!user) throw new HttpError(401, "Konto nicht gefunden");
+  return send(res, 200, await health.ingest(user, await readJson(req)));
+}
+
 async function serveStatic(res: http.ServerResponse, p: string) {
   const f = normalize(join(PUB, p === "/" ? "index.html" : p));
   if (!f.startsWith(PUB)) throw new HttpError(403, "Verboten");
@@ -223,11 +242,12 @@ http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x"), p = url.pathname, m = req.method ?? "GET";
     if (p === "/health") return send(res, 200, { ok: true });
     if (p === "/mcp") return await mcp(req, res, m);
+    if (p === "/api/ingest/health") return await ingestHealth(req, res, m);
     if (p.startsWith("/api/")) return await api(req, res, m, p, url);
     return await serveStatic(res, p);
   } catch (e) {
     if (res.headersSent) return res.end();
-    if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+    if (e instanceof HttpError) { if (e.status === 413) res.setHeader("connection", "close"); return send(res, e.status, { error: e.message }); } // Rest des zu großen Bodys nicht abwarten
     if (e instanceof z.ZodError) return send(res, 400, { error: e.issues.map((i) => `${i.path.join(".") || "Eingabe"}: ${i.message}`).join("; ") });
     console.error(e); send(res, 500, { error: "Interner Fehler" });
   }

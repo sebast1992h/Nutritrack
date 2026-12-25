@@ -106,6 +106,26 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS i_audit_batch ON audit_events(batch_id);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS chat_consent_at TIMESTAMPTZ;
     ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'mcp';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS health_workouts BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS health_water BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE weights ADD COLUMN IF NOT EXISTS external_id TEXT;
+    ALTER TABLE activities ADD COLUMN IF NOT EXISTS external_id TEXT;
+    ALTER TABLE water ADD COLUMN IF NOT EXISTS external_id TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS weights_ext ON weights(user_id, external_id) WHERE external_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS activities_ext ON activities(user_id, external_id) WHERE external_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS water_ext ON water(user_id, external_id) WHERE external_id IS NOT NULL;
+    -- Gelöschte importierte Einträge merken, damit der nächste Import sie nicht wieder anlegt (kein FK: Konto-Löschung bleibt einfach)
+    CREATE TABLE IF NOT EXISTS ingest_ignored(user_id INTEGER NOT NULL, kind TEXT NOT NULL, external_id TEXT NOT NULL, PRIMARY KEY(user_id, kind, external_id));
+    CREATE OR REPLACE FUNCTION nt_ignore_deleted() RETURNS trigger AS $f$
+    BEGIN
+      IF OLD.external_id IS NOT NULL AND EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id) THEN
+        INSERT INTO ingest_ignored(user_id, kind, external_id) VALUES (OLD.user_id, TG_ARGV[0], OLD.external_id) ON CONFLICT DO NOTHING;
+      END IF;
+      RETURN OLD;
+    END $f$ LANGUAGE plpgsql;
+    DROP TRIGGER IF EXISTS weights_ignore ON weights; CREATE TRIGGER weights_ignore AFTER DELETE ON weights FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('weight');
+    DROP TRIGGER IF EXISTS activities_ignore ON activities; CREATE TRIGGER activities_ignore AFTER DELETE ON activities FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('workout');
+    DROP TRIGGER IF EXISTS water_ignore ON water; CREATE TRIGGER water_ignore AFTER DELETE ON water FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('water');
     CREATE TABLE IF NOT EXISTS product_cache(
       barcode TEXT PRIMARY KEY, found BOOLEAN NOT NULL, data JSONB, fetched_at BIGINT NOT NULL);
     CREATE TABLE IF NOT EXISTS user_products(
