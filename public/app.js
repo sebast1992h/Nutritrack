@@ -1,4 +1,5 @@
 import { initChat, destroyChat } from "/chat.js";
+import { renderReport, reportShell } from "/report.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 0) => (n == null ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -238,14 +239,26 @@ function openForm(kind, entry) {
 }
 
 // ---------- Verlauf ----------
+let chartMode = localStorage.getItem("chartMode") === "report" ? "report" : "chart";
+const modeBar = () => `<div class="ranges seg" role="group" aria-label="Ansicht">${[["chart", "Diagramm"], ["report", "Auswertung"]].map(([k, l]) => `<button class="chip" data-mode="${k}" aria-pressed="${k === chartMode}" style="justify-content:center">${l}</button>`).join("")}</div>`;
 async function viewChart() {
-  $("#view").innerHTML = `<h2 style="margin-top:4px">Verlauf</h2>
+  if (chartMode === "report") {
+    $("#view").innerHTML = `<h2 style="margin-top:4px">Verlauf</h2>${modeBar()}<div id="repbar"></div><div id="rep"></div>`;
+    const ctx = { api, user }, v = $("#view");
+    reportShell(v, ctx);
+    const h = v.onclick;
+    v.onclick = (e) => { const b = e.target.closest("button[data-mode]"); if (b) { chartMode = b.dataset.mode; localStorage.setItem("chartMode", chartMode); show("chart"); } else h(e); };
+    await renderReport(v, ctx).catch((er) => { $("#rep").innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
+    return;
+  }
+  $("#view").innerHTML = `<h2 style="margin-top:4px">Verlauf</h2>${modeBar()}
     <div class="ranges">${[7, 30, 90, 365].map((r) => `<button class="chip" data-range="${r}" aria-pressed="${r === range}" style="justify-content:center">${r === 365 ? "1 Jahr" : r + " Tage"}</button>`).join("")}</div>
     <div class="chips">${SERIES.map((s) => `<button class="chip" data-k="${s.k}" aria-pressed="${sel.has(s.k)}" style="--col:var(${s.col})"><i></i>${s.l}</button>`).join("")}</div>
     <div class="card"><div class="chart" id="chart"></div><div id="legend" class="small" style="margin-top:8px"></div></div>
     <p class="muted small">Jede Kurve hat ihre eigene Skala. Die Werte erscheinen beim Berühren des Diagramms. Defizit gibt es nur für Tage mit erfassten Mahlzeiten.</p>`;
   $("#view").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.mode) { chartMode = b.dataset.mode; localStorage.setItem("chartMode", chartMode); return show("chart"); }
     if (b.dataset.range) { range = Number(b.dataset.range); localStorage.setItem("range", range); show("chart"); }
     if (b.dataset.k) { sel.has(b.dataset.k) ? sel.delete(b.dataset.k) : sel.add(b.dataset.k); localStorage.setItem("sel", JSON.stringify([...sel])); b.setAttribute("aria-pressed", sel.has(b.dataset.k)); drawChart(); }
   };

@@ -67,16 +67,17 @@ export async function findSession(token: string) {
 }
 
 // ---------- API-Tokens (mit Ablaufdatum) ----------
-export async function createToken(userId: number, name: string, days: number) {
+export type Scope = "mcp" | "ingest";
+export async function createToken(userId: number, name: string, days: number, scope: Scope = "mcp") {
   const token = "nt_" + randomBytes(24).toString("base64url"), exp = Date.now() + days * 864e5;
-  const r = await get<{ id: number }>("INSERT INTO api_tokens(user_id,name,token_hash,expires_at) VALUES($1,$2,$3,$4) RETURNING id",
-    [userId, name, sha(token), exp]);
-  return { id: r!.id, token, expires_at: exp };
+  const r = await get<{ id: number }>("INSERT INTO api_tokens(user_id,name,token_hash,expires_at,scope) VALUES($1,$2,$3,$4,$5) RETURNING id",
+    [userId, name, sha(token), exp, scope]);
+  return { id: r!.id, token, expires_at: exp, scope };
 }
-export async function authToken(token: string) {
+export async function authToken(token: string, scope: Scope = "mcp") {
   const r = await get<{ id: number; user_id: number }>(
-    "SELECT id,user_id FROM api_tokens WHERE token_hash=$1 AND (expires_at IS NULL OR expires_at>$2)",
-    [sha(token), Date.now()]);
+    "SELECT id,user_id FROM api_tokens WHERE token_hash=$1 AND scope=$2 AND (expires_at IS NULL OR expires_at>$3)",
+    [sha(token), scope, Date.now()]);
   return r ? { id: r.id as number, userId: r.user_id as number } : null;
 }
 

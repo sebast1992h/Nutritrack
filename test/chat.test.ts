@@ -62,7 +62,7 @@ test("Chat: Tool-Schleife trägt Wasser ein und schreibt Audit mit Quelle chat",
   const ev = (await pool.query("SELECT source,actor_type,batch_id FROM audit_events WHERE entity_type='water'")).rows[0];
   assert.deepEqual(ev, { source: "chat", actor_type: "claude", batch_id: out.batchId });
   assert.equal(seen[0].headers["x-api-key"], "test-key");
-  assert.equal(seen[0].body.tools.length, 14);
+  assert.equal(seen[0].body.tools.length, 15);
   // Rückgängig per Batch
   assert.equal((await j(`/api/audit/batch/${out.batchId}/undo`, "POST", undefined, cookie)).status, 200);
   assert.equal((await (await j("/api/day", "GET", undefined, cookie)).json()).water_ml, 0);

@@ -150,3 +150,16 @@ dialog{max-height:90vh;overflow:auto}
 .chat-note[hidden]{display:none}
 /* Genug Platz unter dem Inhalt, damit die Bubble beim Scrollen nichts verdeckt */
 body:has(.chat-fab) main{padding-bottom:calc(224px + env(safe-area-inset-bottom))}
+
+/* Auswertung */
+.seg{margin-bottom:8px}.seg .chip{flex:1}
+.rep{width:100%;border-collapse:collapse;font-size:.85rem}.rep td{white-space:nowrap}
+.rep th,.rep td{padding:7px 4px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.rep th:first-child{text-align:left;font-weight:550}.rep thead th{color:var(--muted);font-weight:500;font-size:.8rem}
+.rep tbody tr:last-child th,.rep tbody tr:last-child td{border-bottom:0}
+.rep-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+.rep-nav .chip{min-width:44px;min-height:40px;justify-content:center;font-size:1.2rem}.rep-nav .chip:disabled{opacity:.35;cursor:default}
+.rep-list{list-style:none;margin:0;padding:0}
+.rep-list li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:6px 0}
+.rep-bar{grid-column:1/-1;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.rep-bar i{display:block;height:100%;background:var(--accent)}
+.rep-dl{display:flex;flex-wrap:wrap;gap:8px}.rep-dl .btn{margin-top:0;text-decoration:none;font-size:.9rem;padding:10px 14px}

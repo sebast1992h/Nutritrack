@@ -66,12 +66,12 @@ test("Einträge per REST, Wochenreihe und Prognose-Endpunkt", async () => {
   assert.equal((await (await j("/api/favorites", "GET", undefined, cookie)).json()).favorites.length, 1);
 });
 
-test("MCP: Token nötig, 14 Tools, Wasser und Favoriten funktionieren", async () => {
+test("MCP: Token nötig, 15 Tools, Wasser und Favoriten funktionieren", async () => {
   token = (await (await j("/api/tokens", "POST", { name: "Test", days: 30 }, cookie)).json()).token;
   assert.equal((await mcp("nt_falsch", "ping")).status, 401);
   const tools = (await (await mcp(token, "tools/list")).json()).result.tools.map((t: any) => t.name);
   for (const t of ["log_meal", "log_water", "log_favorite", "save_favorite", "frequent_meals", "get_progress"]) assert.ok(tools.includes(t), t);
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 15);
   const call = async (name: string, args: unknown) => (await (await mcp(token, "tools/call", { name, arguments: args })).json()).result;
   assert.equal((await call("log_water", { ml: 500 })).isError, false);
   const fav = await call("log_favorite", { name: "mein test", portions: 2 });

@@ -1,6 +1,7 @@
 // Gemeinsame Tool-Registry: wird vom MCP-Server (Claude.ai) und vom In-App-Chat genutzt.
 import { z } from "zod";
 import * as core from "./core.ts";
+import { report } from "./report.ts";
 import type { Actor } from "./audit.ts";
 
 export type ToolCtx = { userId: number; actor: Actor; via: "mcp" | "chat" };
@@ -58,6 +59,17 @@ export const TOOLS: ToolDef[] = [
     description: "Weight trend, average deficit of the last 7 days, forecast of the goal date (status ok | reached | wrong_direction | too_little_data | no_goal), goal plan (required daily deficit, target kcal and macros) and which profile fields are still missing.",
     shape: { days: z.number().int().min(7).max(365).default(30) },
     run: async (c, { days }) => core.progress(await U(c), days),
+  },
+  {
+    name: "get_report", title: "Report", mutates: false,
+    description: "Evaluation report for a period compared with the previous period of the same length: averages (kcal, macros, fiber), logging rate, days within budget, water/fiber goals, deficit, training, weight trend, top foods by kcal, kcal by time of day. Use period week (last 7 days incl. today) or month (last 30 days), or give from and to (max 366 days). Today is excluded from averages.",
+    shape: { period: z.enum(["week", "month"]).optional(), from: core.D.optional(), to: core.D.optional() },
+    run: async (c, a) => {
+      const u = await U(c), today = core.nowIn(u.tz).day;
+      const to = a.to ?? today, from = a.from ?? core.addDays(to, a.period === "month" ? -29 : -6);
+      const { daily, ...r } = await report(u, from, to);
+      return r;
+    },
   },
   {
     name: "set_goal", title: "Set goal and profile", mutates: true,

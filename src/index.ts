@@ -8,6 +8,8 @@ import * as core from "./core.ts";
 import * as auth from "./auth.ts";
 import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
+import { report, exportCsv } from "./report.ts";
+import { reportPdf } from "./report-pdf.ts";
 import { listAudit, undoAuditEvent, type Actor } from "./audit.ts";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -133,6 +135,16 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
     if (m === "PUT" && mm[2]) return send(res, 200, await core.updateEntry(u, kind, id, await readJson(req), pwaActor));
     if (m === "DELETE" && mm[2]) return send(res, 200, await core.deleteEntry(u, kind, id, pwaActor));
   }
+  if ((p === "/api/report" || p === "/api/report.pdf" || p === "/api/export.csv") && m === "GET") {
+    const to = core.D.default(core.nowIn(u.tz).day).parse(url.searchParams.get("to") ?? undefined);
+    const from = core.D.default(core.addDays(to, -6)).parse(url.searchParams.get("from") ?? undefined);
+    const bad = (e: unknown) => new HttpError(400, e instanceof Error ? e.message : "Ungültiger Zeitraum");
+    const file = (type: string, name: string, body: string | Buffer) => { res.writeHead(200, { "content-type": type, "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store" }); res.end(body); };
+    if (p === "/api/report") return send(res, 200, await report(u, from, to).catch((e) => { throw bad(e); }));
+    if (p === "/api/report.pdf") { const r = await report(u, from, to).catch((e) => { throw bad(e); }); return file("application/pdf", `nutritrack-${from}_${to}.pdf`, await reportPdf(r, "")); }
+    const kind = z.enum(["days", "meals"]).default("days").parse(url.searchParams.get("kind") ?? undefined);
+    return file("text/csv; charset=utf-8", `nutritrack-${kind}-${from}_${to}.csv`, await exportCsv(u, from, to, kind).catch((e) => { throw bad(e); }));
+  }
   if (p === "/api/forecast" && m === "GET") return send(res, 200, await core.forecast(u));
   if (p === "/api/audit" && m === "GET") {
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
@@ -154,10 +166,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   if (p === "/api/favorites" && m === "GET") return send(res, 200, { favorites: await core.listFavorites(u), frequent: await core.frequentMeals(u) });
   if (p === "/api/favorites" && m === "POST") return send(res, 201, await core.saveFavorite(u, await readJson(req), pwaActor));
   if ((mm = p.match(/^\/api\/favorites\/(\d+)$/)) && m === "DELETE") return send(res, 200, await core.deleteFavorite(u, Number(mm[1]), pwaActor));
-  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: await all("SELECT id,name,last_used,created_at,expires_at FROM api_tokens WHERE user_id=$1 ORDER BY id", [u.id]) });
+  if (p === "/api/tokens" && m === "GET") return send(res, 200, { tokens: await all("SELECT id,name,scope,last_used,created_at,expires_at FROM api_tokens WHERE user_id=$1 ORDER BY id", [u.id]) });
   if (p === "/api/tokens" && m === "POST") {
-    const b = z.object({ name: z.string().min(1).max(60), days: z.number().int().min(1).max(365).default(90) }).parse(await readJson(req));
-    return send(res, 201, await auth.createToken(u.id, b.name, b.days)); // Klartext nur dieses eine Mal
+    const b = z.object({ name: z.string().min(1).max(60), days: z.number().int().min(1).max(365).default(90), scope: z.enum(["mcp", "ingest"]).default("mcp") }).parse(await readJson(req));
+    return send(res, 201, await auth.createToken(u.id, b.name, b.days, b.scope)); // Klartext nur dieses eine Mal
   }
   if ((mm = p.match(/^\/api\/tokens\/(\d+)$/)) && m === "DELETE") { await execute("DELETE FROM api_tokens WHERE id=$1 AND user_id=$2", [Number(mm[1]), u.id]); return send(res, 200, { ok: true }); }
   throw new HttpError(404, "Nicht gefunden");

@@ -27,17 +27,18 @@ export function nowIn(tz: string) {
   return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
 export const addDays = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
-const diffDays = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+export const diffDays = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
 const rnd = (n: number | null | undefined, d = 0) => (n == null || !isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
 
 // ---------- Schemas ----------
 export const D = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format YYYY-MM-DD").refine((s) => !isNaN(Date.parse(s)), "ungültiges Datum");
 const T = z.string().regex(/^\d{2}:\d{2}$/, "Format HH:MM");
 const n = (max: number) => z.number().min(0).max(max);
-const src = z.enum(["user_exact", "llm_estimate"]).default("llm_estimate");
+const mealSrc = z.enum(["user_exact", "llm_estimate", "barcode"]).default("llm_estimate");
+const actSrc = z.enum(["user_exact", "llm_estimate", "apple_health"]).default("llm_estimate");
 const when = { day: D.optional(), time: T.optional() };
-export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), source: src, note: z.string().max(500).optional() });
-export const Activity = z.object({ ...when, name: z.string().min(1).max(200), minutes: n(1440).optional(), kcal: n(10000), source: src });
+export const Meal = z.object({ ...when, name: z.string().min(1).max(200), kcal: n(10000), protein: n(1000).default(0), carbs: n(2000).default(0), fat: n(1000).default(0), fiber: n(500).optional(), sugar: n(1000).optional(), source: mealSrc, note: z.string().max(500).optional() });
+export const Activity = z.object({ ...when, name: z.string().min(1).max(200), minutes: n(1440).optional(), kcal: n(10000), source: actSrc });
 export const Weight = z.object({ ...when, kg: z.number().min(20).max(400) });
 export const Water = z.object({ ...when, ml: z.number().min(1).max(5000) });
 export const SCHEMAS = { meal: Meal, activity: Activity, weight: Weight, water: Water };

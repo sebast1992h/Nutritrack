@@ -5,7 +5,7 @@ import { all, get, transaction } from "./db.ts";
 export type Actor = {
   actorType: "user" | "claude" | "system";
   actorName: string;
-  source: "pwa" | "mcp" | "chat" | "admin" | "system";
+  source: "pwa" | "mcp" | "chat" | "admin" | "system" | "barcode" | "apple_health";
   batchId?: string;
 };
 

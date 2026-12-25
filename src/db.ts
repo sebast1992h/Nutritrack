@@ -105,5 +105,6 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS i_audit_user ON audit_events(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS i_audit_batch ON audit_events(batch_id);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS chat_consent_at TIMESTAMPTZ;
+    ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'mcp';
   `);
 }
