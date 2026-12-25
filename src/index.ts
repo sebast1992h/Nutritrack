@@ -10,6 +10,7 @@ import { handleMcp } from "./mcp.ts";
 import { handleChat, chatState, chatEnabled, giveConsent, ChatError } from "./chat.ts";
 import * as off from "./off.ts";
 import * as health from "./health.ts";
+import * as telegram from "./telegram.ts";
 import { weekGoal, calibration } from "./coach.ts";
 import { report, exportCsv } from "./report.ts";
 import { reportPdf } from "./report-pdf.ts";
@@ -140,6 +141,14 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, m: strin
   }
   if (p === "/api/weekgoal" && m === "GET") return send(res, 200, await weekGoal(u));
   if (p === "/api/calibration" && m === "GET") return send(res, 200, await calibration(u));
+  if (p.startsWith("/api/telegram")) {
+    const wrap = async (f: () => Promise<unknown>, code = 200) => { try { return send(res, code, await f()); } catch (e) { if (e instanceof telegram.TelegramError) throw new HttpError(e.status === 0 ? 502 : e.status, e.message); throw e; } };
+    if (p === "/api/telegram" && m === "GET") return send(res, 200, await telegram.status(u));
+    if (p === "/api/telegram" && m === "DELETE") return wrap(async () => { await telegram.unlink(u.id); return telegram.status(u); });
+    if (p === "/api/telegram/link" && m === "POST") { if (await auth.over("tg:link:" + u.id, 10, 36e5)) throw tooMany(); return wrap(() => telegram.createLinkCode(u.id), 201); }
+    if (p === "/api/telegram/settings" && m === "PUT") return wrap(async () => telegram.saveSettings(u, await readJson(req)));
+    if (p === "/api/telegram/test" && m === "POST") return wrap(async () => { await telegram.sendTest(u.id); return { ok: true }; });
+  }
   if (p === "/api/health" && m === "GET") return send(res, 200, await health.status(u));
   if (p === "/api/health/settings" && m === "PUT") return send(res, 200, await health.saveSettings(u, await readJson(req)));
   if ((mm = p.match(/^\/api\/barcode\/(\d+)$/)) && m === "GET") {
@@ -257,6 +266,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => console.log(`Nutritrack läuft auf Port ${PORT}`));
 
 auth.warnConfig();
+telegram.startTelegram();
 await auth.regCode();
 await auth.cleanup();
 setInterval(() => void auth.cleanup(), 3600e3).unref();

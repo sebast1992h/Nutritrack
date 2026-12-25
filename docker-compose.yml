@@ -16,6 +16,7 @@ services:
       CHAT_ENABLED: ${CHAT_ENABLED:-1}                   # 0 = Chat trotz Key abschalten
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
       CHAT_DAILY_LIMIT: ${CHAT_DAILY_LIMIT:-60}          # Nachrichten pro Nutzer und Tag
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}        # leer = Telegram-Erinnerung aus
       OFF_CONTACT: ${OFF_CONTACT:-}                      # Kontakt-Mail für Open Food Facts, leer = Produktsuche aus
       CHAT_GLOBAL_DAILY_LIMIT: ${CHAT_GLOBAL_DAILY_LIMIT:-500}  # alle Nutzer zusammen
       DATABASE_URL: postgresql://${POSTGRES_USER:-nutritrack}:${POSTGRES_PASSWORD:-nutritrack}@postgres:5432/${POSTGRES_DB:-nutritrack}

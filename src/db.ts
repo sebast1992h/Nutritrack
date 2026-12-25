@@ -126,6 +126,12 @@ export async function initializeDatabase() {
     DROP TRIGGER IF EXISTS weights_ignore ON weights; CREATE TRIGGER weights_ignore AFTER DELETE ON weights FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('weight');
     DROP TRIGGER IF EXISTS activities_ignore ON activities; CREATE TRIGGER activities_ignore AFTER DELETE ON activities FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('workout');
     DROP TRIGGER IF EXISTS water_ignore ON water; CREATE TRIGGER water_ignore AFTER DELETE ON water FOR EACH ROW EXECUTE FUNCTION nt_ignore_deleted('water');
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS remind_at TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS remind_last TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_telegram_chat ON users(telegram_chat_id) WHERE telegram_chat_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS telegram_links(
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, expires_at BIGINT NOT NULL);
     CREATE TABLE IF NOT EXISTS product_cache(
       barcode TEXT PRIMARY KEY, found BOOLEAN NOT NULL, data JSONB, fetched_at BIGINT NOT NULL);
     CREATE TABLE IF NOT EXISTS user_products(

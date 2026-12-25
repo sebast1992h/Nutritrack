@@ -2,6 +2,7 @@ import { initChat, destroyChat } from "/chat.js";
 import { renderReport, reportShell } from "/report.js";
 import { openBarcode } from "/barcode.js";
 import { renderHealth } from "/health.js";
+import { renderTelegram } from "/telegram.js";
 import { weekGoalCard, calibrationCard } from "/coach.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -386,6 +387,7 @@ async function viewConnect(newToken) {
         <select id="td" aria-label="Gültigkeit" style="width:auto"><option value="30">30 Tage</option><option value="90" selected>90 Tage</option><option value="365">1 Jahr</option></select>
         <button class="btn" style="margin:0;grid-column:1/-1">Token erstellen</button></form></div>
     <div id="health"></div>
+    <div id="telegram"></div>
     <h2>Passwort ändern</h2>
     <form class="card" id="pf"><label for="pc" style="margin-top:0">Aktuelles Passwort</label><input id="pc" type="password" autocomplete="current-password" required>
       <label for="pn">Neues Passwort (mindestens 10 Zeichen)</label><input id="pn" type="password" autocomplete="new-password" minlength="10" required>
@@ -396,6 +398,7 @@ async function viewConnect(newToken) {
     <div class="card"><ul class="entries">${sessions.map((x) => `<li style="grid-template-columns:1fr 36px"><div><b>${esc(device(x.ua))}</b>${x.current ? '<span class="tag">dieses Gerät</span>' : ""}<div class="muted small">zuletzt aktiv ${dt(x.last_seen)}</div></div>${x.current ? "<span></span>" : `<button class="x" data-ses="${x.id}" aria-label="Gerät abmelden">×</button>`}</li>`).join("")}</ul>
       ${sessions.length > 1 ? '<button class="btn alt" id="others" style="margin-top:8px">Alle anderen abmelden</button>' : ""}</div>
     <h2>Konto</h2><div class="card"><p style="margin-top:0">${esc(user.email)}</p><button class="btn alt" id="lo" style="margin:0">Abmelden</button></div>`;
+  renderTelegram($("#telegram"), api).catch((er) => { $("#telegram").innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
   renderHealth($("#health"), api).catch((er) => { $("#health").innerHTML = `<div class="hint" role="alert">${esc(er.message)}</div>`; });
   $("#tf").onsubmit = async (e) => { e.preventDefault(); const r = await api("/tokens", "POST", { name: $("#tn").value, days: Number($("#td").value) }); show("connect", r.token); };
   $("#pf").onsubmit = async (e) => {
